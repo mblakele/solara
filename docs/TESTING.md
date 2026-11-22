@@ -200,7 +200,8 @@ drift checks.
   `create_app()` isolation (injected config/cache/broadcaster drive the request
   path, two apps do not share state), the single-controller guard (second
   process claimant defers with CRITICAL; a repeat call in one process is
-  idempotent), and the cache refresher wiring for disabled load management
+  idempotent), the cache refresher wiring for disabled load management, and
+  the side-effect-free `wsgi` import
 - **test_oidc_auth.py**
   the read gate (`FLASK_SECRET_KEY` fail-closed startup, random per-process
   key when OIDC is off, anonymous redirects/`401`/`403`/`503` matrix,

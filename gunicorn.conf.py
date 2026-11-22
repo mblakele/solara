@@ -3,14 +3,19 @@
 Wires cooperative shutdown into worker lifecycle hooks so a single
 SIGINT/SIGTERM stops the server promptly:
 
-- ``post_worker_init`` chains a cooperative-shutdown handler over the
-  worker's installed signal handlers (runs after ``init_signals()``, so
-  chaining sees gunicorn's handlers). The wrapper calls
-  :func:`app.request_shutdown` first — waking background loops and SSE
-  streams — then delegates, preserving gunicorn's graceful-SIGTERM /
+- ``post_worker_init`` starts the app's background services (MQTT
+  subscriber, load-management thread) and chains a cooperative-shutdown
+  handler over the worker's installed signal handlers (runs after
+  ``init_signals()``, so chaining sees gunicorn's handlers). The wrapper
+  calls :func:`app.request_shutdown` first — waking background loops and
+  SSE streams — then delegates, preserving gunicorn's graceful-SIGTERM /
   fast-SIGINT semantics.
 - ``worker_int`` / ``worker_exit`` are belt-and-braces passes through
   :func:`app.request_shutdown` for exit paths where handlers were replaced.
+
+Starting services here, not in ``wsgi.py``, keeps importing ``wsgi:app``
+side-effect free (``gunicorn --check-config`` and tooling do not start
+threads).
 
 Without these hooks an open SSE stream keeps a gthread pool thread parked in
 a queue get; concurrent.futures joins that thread at interpreter exit and
@@ -18,10 +23,11 @@ process shutdown hangs until a second Ctrl-C.
 """
 
 def post_worker_init(_worker):
-    """Install shutdown-chaining signal handlers in the freshly booted worker."""
-    from app import install_shutdown_signal_hooks
+    """Start services and install shutdown hooks in the freshly booted worker."""
+    from app import install_shutdown_signal_hooks, start_background_services
 
     install_shutdown_signal_hooks()
+    start_background_services()
 
 
 def worker_int(_worker):

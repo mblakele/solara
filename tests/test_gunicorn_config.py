@@ -94,6 +94,13 @@ class TestSignalHookInstallation(unittest.TestCase):
         app_mod._stop_event.clear()
         app_mod._shutdown_hooks_installed = False
         self.conf = _load_gunicorn_conf()
+        # These tests exercise signal hooking only; do not start real
+        # background threads from the worker-init hook.
+        self._start_services_patch = patch.object(
+            app_mod, "start_background_services"
+        )
+        self._start_services_patch.start()
+        self.addCleanup(self._start_services_patch.stop)
 
     def tearDown(self):
         for sig, handler in self._saved.items():
@@ -153,6 +160,17 @@ class TestSignalHookInstallation(unittest.TestCase):
         self.conf.post_worker_init(MagicMock())
 
         self.assertIs(signal.getsignal(signal.SIGQUIT), signal.SIG_DFL)
+
+
+class TestBackgroundServiceStartup(unittest.TestCase):
+    """post_worker_init starts the app's background services once."""
+
+    def test_post_worker_init_starts_background_services(self):
+        conf = _load_gunicorn_conf()
+        with patch.object(app_mod, "install_shutdown_signal_hooks"), \
+             patch.object(app_mod, "start_background_services") as spy:
+            conf.post_worker_init(MagicMock())
+        spy.assert_called_once_with()
 
 
 class TestGunicornHooks(unittest.TestCase):

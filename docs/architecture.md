@@ -231,7 +231,7 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-    WSGI["wsgi.py<br/>app = create_app()<br/>start_background_services()"] --> GATE["oidc_auth.register_oidc()<br/>read/write gate · /oidc/* · /api/me"]
+    WSGI["wsgi.py<br/>re-exports wsgi:app<br/>(no import side effects)"] --> GATE["oidc_auth.register_oidc()<br/>read/write gate · /oidc/* · /api/me"]
     APP["app.py create_app()<br/>routes · JSON provider · error handlers<br/>Tesla OAuth Blueprint"] --> GATE
     MAIN["python app.py<br/>(dev server)"] --> APP
     CLI1["python app.py --pair-plug<br/>&lt;name> &lt;address> &lt;pin>"] --> PH["pair_homekit_accessory()"]
@@ -239,6 +239,7 @@ flowchart TD
     CLI3["python app.py --tesla-auth-url"] --> URL["_print_tesla_auth_url()<br/>writes .tesla-auth-token.json"]
     CLI4["python app.py --provision-fleet-telemetry"] --> PT["provision_fleet_telemetry(cfg)<br/>(FleetTelemetryProvisionConfig)"]
 
+    HOOK["gunicorn.conf.py<br/>post_worker_init()"] --> start_background_services
     start_background_services["start_background_services()<br/>MQTT only if load_tesla_controller == 'real'<br/>load thread unless load_manage_enabled is False"] --> MQTTSTART["MQTT subscriber thread"]
     start_background_services --> LMTHREAD["Load management thread<br/>(if load management enabled)"]
     LMTHREAD --> LOOP2["_load_management_loop()<br/>_stop_event.wait(sleep_hint)"]
@@ -501,8 +502,9 @@ this axiom before adding defensive checks.
   not) at interpreter exit, so a blocked SSE stream used to hang shutdown until
   a second Ctrl-C.
 - `start_background_services()` in `app.py` — explicitly starts the MQTT subscriber
-  and load-management thread; called from `wsgi.py` and the `__main__` block, never
-  at import time (so tests can import the module safely)
+  and load-management thread; called from the gunicorn `post_worker_init` hook in
+  `gunicorn.conf.py` and the `__main__` block, never at import time (so tests,
+  tooling, and `gunicorn --check-config` can import the app safely)
 - `_setup_file_logging()` in `app.py` — creates `RotatingFileHandler` when `LOG_FILE` is configured
 - `_metrics_freshness_payload()` in `app.py` — computes the dashboard
   data-freshness strip (worst device lag + next-update cadence) rendered into

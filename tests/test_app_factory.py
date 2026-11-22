@@ -7,8 +7,10 @@ explicitly via :func:`start_background_services`.
 """
 
 import fcntl
+import importlib
 import logging
 import os
+import sys
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -332,6 +334,20 @@ class TestControllerClaim:
 
 class TestWsgiEntrypoint:
     """wsgi.py exposes a fully constructed app for gunicorn."""
+
+    def test_wsgi_import_does_not_start_background_services(self):
+        """gunicorn starts services in post_worker_init, not at import."""
+        saved = sys.modules.pop("wsgi", None)
+        try:
+            with patch.object(
+                app_mod, "start_background_services"
+            ) as mock_start:
+                importlib.import_module("wsgi")
+            mock_start.assert_not_called()
+        finally:
+            sys.modules.pop("wsgi", None)
+            if saved is not None:
+                sys.modules["wsgi"] = saved
 
     def test_wsgi_exposes_flask_app(self):
         import wsgi
