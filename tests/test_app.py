@@ -1383,10 +1383,11 @@ class TestIndexEndpointPerSecondData(unittest.TestCase):
         fresh_cache = EnergyCache(ttl_seconds=0)
 
         with mock_config(MOCK=False, VUE_USERNAME="test_user"):
-            with patch.object(app_mod._state, "energy_cache", fresh_cache):
-                with patch("app.create_metrics", return_value=metrics_dict):
-                    app_mod._refill_cache_once()
-                    resp = self.app.get("/", headers={"Accept": "application/json"})
+            with patch.object(app_mod._state, "load_manager", None):
+                with patch.object(app_mod._state, "energy_cache", fresh_cache):
+                    with patch("app.create_metrics", return_value=metrics_dict):
+                        app_mod._refill_cache_once()
+                        resp = self.app.get("/", headers={"Accept": "application/json"})
 
         self.assertEqual(resp.status_code, 200)
         data = json.loads(resp.data)

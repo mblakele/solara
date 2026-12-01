@@ -223,6 +223,7 @@ class TestCacheRefresher:
 
     def test_refill_cache_once_populates_shared_cache(self, monkeypatch):
         cache = EnergyCache(ttl_seconds=60)
+        monkeypatch.setattr(app_mod._state, "load_manager", None)
         monkeypatch.setattr(app_mod._state, "energy_cache", cache)
         payload = {
             "devices": [{"name": "meter", "per_second_data": [0.0] * 10}],

@@ -1740,7 +1740,13 @@ _CACHE_REFILL_MIN_INTERVAL_SECS = 5.0
 
 
 def _refill_cache_once() -> None:
-    """Fetch fresh metrics into the shared cache once (background warmer)."""
+    """Fetch fresh metrics into the shared cache once (background warmer).
+
+    Runs inside the cache-refiller thread, on the metrics-refresh cadence
+    (half the cache TTL, floored at 5s). After the metrics fetch, refreshes
+    plug states so the two probes share a single vector and plug state stays
+    fresh between load-management cycles.
+    """
     now = datetime.now(timezone.utc)
     _state.energy_cache.get_or_fetch(
         lambda: create_metrics(
@@ -1750,6 +1756,9 @@ def _refill_cache_once() -> None:
         ),
         now,
     )
+    _lm = _state.load_manager
+    if _lm is not None:
+        asyncio.run(_lm.refresh_plug_states())   # NEW: async metrics-refresh plug vector
 
 
 def _cache_refiller_interval_secs() -> float:

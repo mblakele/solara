@@ -416,6 +416,11 @@ class LoadManager:
         # pre-gate dashboard poll so 5s waiting cycles do not hit the
         # plug API every cycle; the Stage 5 decision sync is ungated.
         self._last_plug_sync_at: datetime | None = None
+        # Per-plug throttle for the metrics-refresh vector. Re-pull a plug
+        # at most once per config_interval_secs so the vocolinc shadow API
+        # is not hammered on the ~15s metrics cadence; bounds stale age
+        # to config_interval_secs. Populated in _sync_plug_states.
+        self._plug_last_pulled_at: dict[str, datetime] = {}
         # REST arbitration verdict for ambiguous telemetry (positive but
         # uncorroborated ChargeAmps, no active command). The machine holds
         # the verdict and the poll clock, and owns every transition.
@@ -2132,6 +2137,13 @@ class LoadManager:
         GapMinder makes decisions based on current conditions. Daily ON-time books
         move via note_desired_transition, exactly as for managed decisions.
 
+        A per-plug throttle bounds API pressure: each plug is re-queried at most
+        once per ``config_interval_secs`` (``self._plug_last_pulled_at``). The
+        metrics-refresh vector (see ``refresh_plug_states``) drives most pulls on
+        the ~15s cadence, so plug state stays fresh even while load management is
+        idle. Plugs within the ceiling are skipped; ``_last_plug_sync_at`` only
+        updates when a pull happens.
+
         A mismatch is credited to our own command only while that command's
         observation window is open (``_command_may_be_in_flight``). Once the
         window expires, an unchanged reading is reality: the manager adopts
@@ -2145,52 +2157,107 @@ class LoadManager:
         """
         external: list[PendingEffect] = []
         for name in self.plugs:
-            try:
-                actual = await self.plug_ctrl.get_state(name)
-            except Exception as e:
-                logger.warning(
-                    "Failed to sync state for plug %s: %s", name, e
-                )
-                continue
-
+            actual = await self._pull_plug_state(name)
             if actual is None:
                 continue
+            external.extend(self._reconcile_plug_state(name, actual))
+        self._last_plug_sync_at = self._clock.now()
+        return external
 
-            dev_state = self.state.devices.get(name)
-            if dev_state is None:
-                # First time seeing this plug's state
-                self.state.record_observation(name, actual)
+    async def _pull_plug_state(self, name: str) -> bool | None:
+        """Query one plug's reported state.
+
+        Returns:
+            True if on, False if off. None on error.
+        """
+        try:
+            return await self.plug_ctrl.get_state(name)
+        except Exception as e:
+            logger.warning("Failed to sync state for plug %s: %s", name, e)
+            return None
+
+    def _reconcile_plug_state(
+        self, name: str, actual: bool
+    ) -> list[PendingEffect]:
+        """Reconcile a controller observation into the state tracker.
+
+        Creates the device on first sight with ``desired_state=None`` so a
+        first observation is never treated as an external flip. A mismatch
+        is delegated to ``_record_external_effect`` when the desired state
+        does not match the reported state.
+
+        Returns:
+            Synthetic PendingEffects for reconciled external flips (empty
+            when nothing diverged).
+        """
+        external: list[PendingEffect] = []
+        dev_state = self.state.devices.get(name)
+        if dev_state is None:
+            # First time seeing this plug's state
+            self.state.record_observation(name, actual)
+            self.state.note_desired_transition(
+                name, actual, self._clock.now()
+            )
+        else:
+            prev_actual = dev_state.actual_state
+            self.state.record_observation(name, actual)
+            if prev_actual == actual and self._command_may_be_in_flight(
+                dev_state
+            ):
+                # No change in reported state while our own command may
+                # still be landing — keep desired so the dashboard holds
+                # pending instead of flapping to off/on.
+                return external
+            # Reconcile: if external actor changed the state, match it
+            if dev_state.desired_state != actual:
+                logger.info(
+                    "Reconciling %s: desired=%s but actual=%s "
+                    "(external change)",
+                    name,
+                    dev_state.desired_state,
+                    actual,
+                )
+                prev_desired = dev_state.desired_state
                 self.state.note_desired_transition(
                     name, actual, self._clock.now()
                 )
-            else:
-                prev_actual = dev_state.actual_state
-                self.state.record_observation(name, actual)
-                if prev_actual == actual and self._command_may_be_in_flight(
-                    dev_state
-                ):
-                    # No change in reported state while our own command may
-                    # still be landing — keep desired so the dashboard holds
-                    # pending instead of flapping to off/on.
+                effect = self._record_external_effect(
+                    name, actual, prev_desired, prev_actual
+                )
+                if effect is not None:
+                    external.append(effect)
+        return external
+
+    async def refresh_plug_states(self) -> list[PendingEffect]:
+        """Refresh plug states on the metrics-refresh cadence.
+
+        Runs the full plug-state reconcile on an async background thread,
+        but only re-pulls each plug once per
+        ``config_interval_secs`` so the vocolinc shadow API stays bounded
+        on the ~15s metrics cadence. This is the single vector that
+        aligns plug probing with the Emporia metrics fetch so plug state
+        stays fresh between load-management cycles.
+
+        Returns:
+            Synthetic PendingEffects for reconciled external flips.
+        """
+        if not self.plugs:
+            return []
+        now = self._clock.now()
+        external: list[PendingEffect] = []
+        for name in self.plugs:
+            # Per-plug throttle: skip pulls within the last
+            # config_interval_secs.
+            last_pulled = self._plug_last_pulled_at.get(name)
+            if last_pulled is not None:
+                elapsed = (now - last_pulled).total_seconds()
+                if elapsed < float(self.config_interval_secs):
                     continue
-                # Reconcile: if external actor changed the state, match it
-                if dev_state.desired_state != actual:
-                    logger.info(
-                        "Reconciling %s: desired=%s but actual=%s "
-                        "(external change)",
-                        name,
-                        dev_state.desired_state,
-                        actual,
-                    )
-                    prev_desired = dev_state.desired_state
-                    self.state.note_desired_transition(
-                        name, actual, self._clock.now()
-                    )
-                    effect = self._record_external_effect(
-                        name, actual, prev_desired, prev_actual
-                    )
-                    if effect is not None:
-                        external.append(effect)
+            actual = await self._pull_plug_state(name)
+            if actual is None:
+                continue
+            external.extend(self._reconcile_plug_state(name, actual))
+            self._plug_last_pulled_at[name] = now
         self._last_plug_sync_at = self._clock.now()
         return external
 
