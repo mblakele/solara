@@ -1,8 +1,11 @@
-"""Regression tests for plug-state refresh at the fixed ~5s plug-poll cadence.
+"""Regression tests for plug-state refresh at the fixed 30s plug-poll cadence.
 
-The plug-poll vector refreshes plug state every ~5s (bounded by a per-plug
-``_plug_poll_interval_secs`` throttle, 5s), so a plug turned on 5-10s after a
-QH boundary is observed within ~5s even while load management is idle.
+The plug-poll vector refreshes plug state every 30s (bounded by a per-plug
+``_plug_poll_interval_secs`` throttle, 30s), and the cadence is phase-aligned
+to the 10s and 40s marks of each minute (devices tend to turn on shortly
+after the :00 and :30 marks, i.e. within ~10s of a poll). A plug turned on
+5-10s after a QH boundary is observed within ~10s even while load management
+is idle, without hammering the vocolinc API.
 """
 
 import asyncio
@@ -39,7 +42,7 @@ def _make_mgr(now: datetime) -> tuple[LoadManager, PlugController]:
         enabled=True,
         dry_run=True,
         config_interval_secs=30,
-        plug_poll_interval_secs=5,
+        plug_poll_interval_secs=30,
     ))
     mgr._clock = FakeClock(now)
     return mgr, plug_ctrl
@@ -60,13 +63,13 @@ def test_refresh_plug_states_pulls_every_plug_on_first_call() -> None:
 
 
 def test_refresh_plug_states_skips_within_throttle() -> None:
-    """A second call a few seconds later (inside 5s throttle) does not pull again."""
+    """A second call inside the 30s throttle does not pull again."""
     now = datetime(2026, 9, 5, 15, 16, 3, tzinfo=timezone.utc)
     mgr, _ = _make_mgr(now)
     asyncio.run(mgr.refresh_plug_states())
     assert _get_state_calls(mgr) == 2
 
-    later = now + timedelta(seconds=2)
+    later = now + timedelta(seconds=25)
     mgr._clock = FakeClock(later)
     asyncio.run(mgr.refresh_plug_states())
 
@@ -74,13 +77,13 @@ def test_refresh_plug_states_skips_within_throttle() -> None:
 
 
 def test_refresh_plug_states_pulls_after_throttle() -> None:
-    """A second call seconds later (past the 5s throttle) pulls again."""
+    """A second call past the 30s throttle pulls again."""
     now = datetime(2026, 9, 5, 15, 16, 3, tzinfo=timezone.utc)
     mgr, _ = _make_mgr(now)
     asyncio.run(mgr.refresh_plug_states())
     assert _get_state_calls(mgr) == 2
 
-    later = now + timedelta(seconds=5)
+    later = now + timedelta(seconds=30)
     mgr._clock = FakeClock(later)
     asyncio.run(mgr.refresh_plug_states())
 
@@ -101,7 +104,7 @@ def test_refresh_plug_states_no_plugs_returns_empty() -> None:
         enabled=True,
         dry_run=True,
         config_interval_secs=30,
-        plug_poll_interval_secs=5,
+        plug_poll_interval_secs=30,
     ))
     mgr._clock = FakeClock(datetime(2026, 9, 5, 15, 16, 3, tzinfo=timezone.utc))
 
@@ -109,3 +112,33 @@ def test_refresh_plug_states_no_plugs_returns_empty() -> None:
 
     assert result == []
     assert mgr.plug_ctrl.get_state.call_count == 0  # type: ignore[attr-defined]
+
+
+def test_next_poll_time_aligns_to_10s_and_40s_marks() -> None:
+    """The poll cadence lands on the 10s and 40s marks of each minute."""
+    mgr = LoadManager(LoadManagerConfig(
+        metrics_fetch=lambda: _make_metrics_with_wh("main_panel", -2000.0),
+        plug_ctrl=PlugController({}),
+        tesla_ctrl=None,
+        target_wh=-500,
+        nbc_device="main_panel",
+        enabled=True,
+        dry_run=True,
+        config_interval_secs=30,
+        plug_poll_interval_secs=30,
+    ))
+
+    now = datetime(2026, 9, 5, 15, 16, 0, tzinfo=timezone.utc)  # :16:00.000
+    assert mgr._next_poll_time(now) == datetime(2026, 9, 5, 15, 16, 10, tzinfo=timezone.utc)
+
+    now = datetime(2026, 9, 5, 15, 16, 5, tzinfo=timezone.utc)  # :16:05.000
+    assert mgr._next_poll_time(now) == datetime(2026, 9, 5, 15, 16, 10, tzinfo=timezone.utc)
+
+    now = datetime(2026, 9, 5, 15, 16, 10, tzinfo=timezone.utc)  # :16:10.000
+    assert mgr._next_poll_time(now) == datetime(2026, 9, 5, 15, 16, 40, tzinfo=timezone.utc)
+
+    now = datetime(2026, 9, 5, 15, 16, 35, tzinfo=timezone.utc)  # :16:35.000
+    assert mgr._next_poll_time(now) == datetime(2026, 9, 5, 15, 16, 40, tzinfo=timezone.utc)
+
+    now = datetime(2026, 9, 5, 15, 16, 45, tzinfo=timezone.utc)  # :16:45.000
+    assert mgr._next_poll_time(now) == datetime(2026, 9, 5, 15, 17, 10, tzinfo=timezone.utc)

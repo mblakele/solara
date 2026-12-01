@@ -18,6 +18,9 @@ import threading
 import time as _time_mod
 import uuid
 
+# Epoch used to compute wall-clock poll grid times (UTC).
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+
 # Third-party imports.
 from typing import Any, Callable, Literal, TypeVar
 
@@ -171,7 +174,7 @@ class LoadManagerConfig:
     ramp_aware: bool | None = None
     defer_lookahead_quanta: int | None = None
     config_interval_secs: int = 30
-    plug_poll_interval_secs: int = 5
+    plug_poll_interval_secs: int = 30
     telegram_sender: TelegramSender | None = None
     clock: Any | None = None  # clock.Clock | None — forward ref, resolved at runtime
 
@@ -2270,18 +2273,48 @@ class LoadManager:
         return external
 
     def _plug_poll_loop(self) -> None:
-        """Poll plug states on a fixed ~5s timer (daemon thread).
+        """Poll plug states on a fixed 30s cadence (10s and 40s marks).
 
         Refreshes plug state independently of load-management cycles so a
-        plug turned on 5-10s after a QH boundary is observed within ~5s.
-        Runs while ``self._plug_poll_stop`` is false.
+        plug turned on shortly after a QH boundary is observed within
+        ~10s. Polls tend to align with the 10s and 40s marks of each
+        minute, which is when devices tend to turn on. Runs while
+        ``self._plug_poll_stop`` is false.
         """
         while not self._plug_poll_stop.is_set():
+            wait = self._wait_for_next_poll()
+            if self._plug_poll_stop.is_set():
+                break
             try:
                 asyncio.run(self.refresh_plug_states())
             except Exception:  # noqa: BLE001
                 logger.warning("Plug-state poll pass failed", exc_info=True)
-            self._plug_poll_stop.wait(self._plug_poll_interval_secs)
+
+    def _wait_for_next_poll(self) -> float:
+        """Wait until the next phase-aligned poll time, in seconds."""
+        now = self._clock.now()
+        next_poll = self._next_poll_time(now)
+        wait = (next_poll - now).total_seconds()
+        if wait > 0:
+            self._plug_poll_stop.wait(wait)
+        return wait
+
+    def _next_poll_time(self, now: datetime) -> datetime:
+        """Return the next poll time on a 30s grid, phase-aligned to the
+        10s and 40s marks of each minute.
+
+        Devices tend to turn on shortly after the :00 and :30 marks, so
+        this grid (10s, 40s marks of each minute) keeps poll latency low
+        for that case while bounding the cadence to 30s.
+
+        Returns:
+            A UTC datetime at or after *now*.
+        """
+        seconds = int((now - _EPOCH).total_seconds())
+        grid = 10 + ((seconds - 10) // 30) * 30
+        if grid <= seconds:
+            grid += 30
+        return _EPOCH + timedelta(seconds=grid)
 
     def _start_plug_polling(self) -> None:
         if self._plug_poll_thread is not None and self._plug_poll_thread.is_alive():
