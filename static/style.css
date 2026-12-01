@@ -120,6 +120,7 @@ button.app-bar__link {
   border-radius: var(--radius-pill);
   padding: 0.25rem 0.8rem;
   background: var(--color-surface);
+  white-space: nowrap;
 }
 
 .app-bar__link:hover {
