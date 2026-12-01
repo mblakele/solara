@@ -171,6 +171,7 @@ class LoadManagerConfig:
     ramp_aware: bool | None = None
     defer_lookahead_quanta: int | None = None
     config_interval_secs: int = 30
+    plug_poll_interval_secs: int = 5
     telegram_sender: TelegramSender | None = None
     clock: Any | None = None  # clock.Clock | None — forward ref, resolved at runtime
 
@@ -416,11 +417,18 @@ class LoadManager:
         # pre-gate dashboard poll so 5s waiting cycles do not hit the
         # plug API every cycle; the Stage 5 decision sync is ungated.
         self._last_plug_sync_at: datetime | None = None
-        # Per-plug throttle for the metrics-refresh vector. Re-pull a plug
-        # at most once per config_interval_secs so the vocolinc shadow API
-        # is not hammered on the ~15s metrics cadence; bounds stale age
-        # to config_interval_secs. Populated in _sync_plug_states.
+        # Per-plug throttle for metrics-refresh probing: re-pull a plug at
+        # most once per _plug_poll_interval_secs so the vocolinc shadow API
+        # stays bounded on the fast (~5s) plug-poll cadence while still
+        # catching a plug turned on 5-10s after a QH boundary.
         self._plug_last_pulled_at: dict[str, datetime] = {}
+        # Fixed-cadence plug-state poller: a daemon thread that refreshes
+        # plug states every ~5s regardless of load-management state, so a
+        # turn-on 5-10s after a QH boundary is observed within ~5s. Started
+        # after LoadManager init via start_background_services().
+        self._plug_poll_stop: threading.Event = threading.Event()
+        self._plug_poll_thread: threading.Thread | None = None
+        self._plug_poll_interval_secs = cfg.plug_poll_interval_secs
         # REST arbitration verdict for ambiguous telemetry (positive but
         # uncorroborated ChargeAmps, no active command). The machine holds
         # the verdict and the poll clock, and owns every transition.
@@ -2229,14 +2237,14 @@ class LoadManager:
         return external
 
     async def refresh_plug_states(self) -> list[PendingEffect]:
-        """Refresh plug states on the metrics-refresh cadence.
+        """Refresh plug states at the fixed ~5s plug-poll cadence.
 
         Runs the full plug-state reconcile on an async background thread,
-        but only re-pulls each plug once per
-        ``config_interval_secs`` so the vocolinc shadow API stays bounded
-        on the ~15s metrics cadence. This is the single vector that
-        aligns plug probing with the Emporia metrics fetch so plug state
-        stays fresh between load-management cycles.
+        re-pulling each plug at most once per ``_plug_poll_interval_secs``
+        so the vocolinc shadow API stays bounded on the ~5s cadence while
+        still catching a plug turned on 5-10s after a QH boundary. This is
+        the single vector that keeps plug state fresh even when load
+        management is idle or between load cycles.
 
         Returns:
             Synthetic PendingEffects for reconciled external flips.
@@ -2247,11 +2255,11 @@ class LoadManager:
         external: list[PendingEffect] = []
         for name in self.plugs:
             # Per-plug throttle: skip pulls within the last
-            # config_interval_secs.
+            # _plug_poll_interval_secs.
             last_pulled = self._plug_last_pulled_at.get(name)
             if last_pulled is not None:
                 elapsed = (now - last_pulled).total_seconds()
-                if elapsed < float(self.config_interval_secs):
+                if elapsed < float(self._plug_poll_interval_secs):
                     continue
             actual = await self._pull_plug_state(name)
             if actual is None:
@@ -2260,6 +2268,46 @@ class LoadManager:
             self._plug_last_pulled_at[name] = now
         self._last_plug_sync_at = self._clock.now()
         return external
+
+    def _plug_poll_loop(self) -> None:
+        """Poll plug states on a fixed ~5s timer (daemon thread).
+
+        Refreshes plug state independently of load-management cycles so a
+        plug turned on 5-10s after a QH boundary is observed within ~5s.
+        Runs while ``self._plug_poll_stop`` is false.
+        """
+        while not self._plug_poll_stop.is_set():
+            try:
+                asyncio.run(self.refresh_plug_states())
+            except Exception:  # noqa: BLE001
+                logger.warning("Plug-state poll pass failed", exc_info=True)
+            self._plug_poll_stop.wait(self._plug_poll_interval_secs)
+
+    def _start_plug_polling(self) -> None:
+        if self._plug_poll_thread is not None and self._plug_poll_thread.is_alive():
+            return
+        self._plug_poll_stop.clear()
+        self._plug_poll_thread = threading.Thread(
+            target=self._plug_poll_loop,
+            name="plug-state-poll",
+            daemon=True,
+        )
+        self._plug_poll_thread.start()
+        logger.info(
+            "Plug-state poller started (interval=%.1fs)",
+            self._plug_poll_interval_secs,
+        )
+
+    def _stop_plug_polling(self) -> None:
+        self._plug_poll_stop.set()
+        if self._plug_poll_thread is not None:
+            try:
+                self._plug_poll_thread.join(timeout=5.0)
+            except Exception:
+                pass
+            self._plug_poll_thread = None
+
+
 
     def _command_may_be_in_flight(self, dev_state: DeviceState) -> bool:
         """Return True while an issued plug command may still be landing.

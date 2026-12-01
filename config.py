@@ -314,6 +314,11 @@ class Config:
         return self._get_int("LOAD_MANAGE_INTERVAL_SECS", default=30)
 
     @property
+    def plug_poll_interval_secs(self) -> int:
+        """Return seconds between fixed plug-state polls."""
+        return self._get_int("PLUG_POLL_INTERVAL_SECS", default=5)
+
+    @property
     def load_manage_api_key(self) -> str:
         """Return API key for manual load management endpoint."""
         return self._get("LOAD_MANAGE_API_KEY", "") or ""

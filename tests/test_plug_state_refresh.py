@@ -1,9 +1,8 @@
-"""Regression tests for plug-state refresh on the metrics-refresh cadence.
+"""Regression tests for plug-state refresh at the fixed ~5s plug-poll cadence.
 
-Covers the metrics-refresh vector introduced in refactor/plug-state-cadence:
-plug state is pulled on the ~15s metrics cadence (bounded by a per-plug
-config_interval_secs throttle) so brief external turn-ons are caught even
-while load management is idle.
+The plug-poll vector refreshes plug state every ~5s (bounded by a per-plug
+``_plug_poll_interval_secs`` throttle, 5s), so a plug turned on 5-10s after a
+QH boundary is observed within ~5s even while load management is idle.
 """
 
 import asyncio
@@ -18,7 +17,7 @@ from load_models import CycleContext, PlugConfig
 from tests.helpers import _make_metrics_with_wh
 
 
-def _make_mgr(now: datetime, interval: int = 30) -> tuple[LoadManager, PlugController]:
+def _make_mgr(now: datetime) -> tuple[LoadManager, PlugController]:
     """Build a LoadManager with a counting stub plug controller."""
     plugs = {
         "heater": PlugConfig(
@@ -39,7 +38,8 @@ def _make_mgr(now: datetime, interval: int = 30) -> tuple[LoadManager, PlugContr
         nbc_device="main_panel",
         enabled=True,
         dry_run=True,
-        config_interval_secs=interval,
+        config_interval_secs=30,
+        plug_poll_interval_secs=5,
     ))
     mgr._clock = FakeClock(now)
     return mgr, plug_ctrl
@@ -59,28 +59,28 @@ def test_refresh_plug_states_pulls_every_plug_on_first_call() -> None:
     assert _get_state_calls(mgr) == 2
 
 
-def test_refresh_plug_states_skips_within_ttl() -> None:
-    """A second call 5s later (inside the 30s TTL) does not pull again."""
+def test_refresh_plug_states_skips_within_throttle() -> None:
+    """A second call a few seconds later (inside 5s throttle) does not pull again."""
     now = datetime(2026, 9, 5, 15, 16, 3, tzinfo=timezone.utc)
     mgr, _ = _make_mgr(now)
     asyncio.run(mgr.refresh_plug_states())
     assert _get_state_calls(mgr) == 2
 
-    later = now + timedelta(seconds=5)
+    later = now + timedelta(seconds=2)
     mgr._clock = FakeClock(later)
     asyncio.run(mgr.refresh_plug_states())
 
     assert _get_state_calls(mgr) == 2
 
 
-def test_refresh_plug_states_pulls_after_ttl_expires() -> None:
-    """Once the TTL elapses, the next refresh pulls again."""
+def test_refresh_plug_states_pulls_after_throttle() -> None:
+    """A second call seconds later (past the 5s throttle) pulls again."""
     now = datetime(2026, 9, 5, 15, 16, 3, tzinfo=timezone.utc)
     mgr, _ = _make_mgr(now)
     asyncio.run(mgr.refresh_plug_states())
     assert _get_state_calls(mgr) == 2
 
-    later = now + timedelta(seconds=31)
+    later = now + timedelta(seconds=5)
     mgr._clock = FakeClock(later)
     asyncio.run(mgr.refresh_plug_states())
 
@@ -101,6 +101,7 @@ def test_refresh_plug_states_no_plugs_returns_empty() -> None:
         enabled=True,
         dry_run=True,
         config_interval_secs=30,
+        plug_poll_interval_secs=5,
     ))
     mgr._clock = FakeClock(datetime(2026, 9, 5, 15, 16, 3, tzinfo=timezone.utc))
 

@@ -1468,10 +1468,12 @@ def _get_load_manager():
                         config=_config,
                         metrics_fetch=metrics_fetch,
                         config_interval_secs=_config.load_manage_interval_secs,
+                        plug_poll_interval_secs=_config.plug_poll_interval_secs,
                         telegram_sender=telegram_sender,
                         energy_cache=_state.energy_cache,
                     ),
                 )
+                _state.load_manager._start_plug_polling()
                 logger.info("LoadManager initialized")
                 _state.load_manager_init_failed = False
                 _state.load_manager_init_attempts = 0
@@ -1839,6 +1841,10 @@ def request_shutdown(reason: str) -> None:
     # when the app-layer flag was never set (an embedder may have started
     # the subscriber directly, bypassing start_background_services()).
     stop_mqtt_subscriber()
+    # Stop the fixed-cadence plug-state poller before closing the
+    # LoadManager, so the last poll cycle completes cleanly.
+    if _state.load_manager is not None:
+        _state.load_manager._stop_plug_polling()
     _shutdown_load_manager()
     _release_controller_slot()
 
