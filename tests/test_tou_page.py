@@ -217,7 +217,7 @@ class TestTOUPage(unittest.TestCase):
         title_idx = header.index(">Solara</h1>")
         conn_idx = header.index('id="connection"')
         spacer_idx = header.index("app-bar__spacer")
-        tou_idx = header.index(">TOU</a>")
+        tou_idx = header.index(">Time of Use</a>")
         self.assertLess(title_idx, conn_idx)
         self.assertLess(conn_idx, spacer_idx)
         self.assertLess(spacer_idx, tou_idx)
