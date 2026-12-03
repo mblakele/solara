@@ -14,9 +14,15 @@
   <h1 class="app-bar__title">Solara</h1>
   <button class="app-bar__link" type="submit" form="tou-form">Refresh ⟳</button>
   <div class="app-bar__spacer" aria-hidden="true"></div>
-  <nav class="app-bar__nav" aria-label="Reports">
-    <a class="app-bar__link" href="../../">Dashboard</a>
-  </nav>
+  <details class="app-bar__menu">
+    <summary class="app-bar__menu-toggle" aria-label="Menu" title="Menu">
+      <span class="app-bar__menu-icon" aria-hidden="true"></span>
+    </summary>
+    <nav class="app-bar__menu-panel" aria-label="Reports">
+      <a class="app-bar__menu-link" href="../../">Dashboard</a>
+      <a class="app-bar__menu-link" href="../../oidc/signout">Sign out</a>
+    </nav>
+  </details>
 </header>
 
 <main class="container tou-wrap">
@@ -334,6 +340,32 @@
       }
     })
   }
+})()
+</script>
+<script>
+(function () {
+  'use strict'
+  // Hamburger menu: collapse after a link, an outside click, or Escape.
+  // <details> handles the open/close toggle itself; this only adds the
+  // dismiss affordances users expect from a menu.
+  var menu = document.querySelector('.app-bar__menu')
+  if (!menu) { return }
+  function closeMenu() { menu.removeAttribute('open') }
+  menu.addEventListener('click', function (ev) {
+    if (ev.target.closest && ev.target.closest('a')) { closeMenu() }
+  })
+  document.addEventListener('click', function (ev) {
+    if (menu.hasAttribute('open') && !menu.contains(ev.target)) {
+      closeMenu()
+    }
+  })
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && menu.hasAttribute('open')) {
+      closeMenu()
+      var toggle = menu.querySelector('summary')
+      if (toggle) { toggle.focus() }
+    }
+  })
 })()
 </script>
 </body>

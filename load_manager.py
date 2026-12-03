@@ -18,9 +18,6 @@ import threading
 import time as _time_mod
 import uuid
 
-# Epoch used to compute wall-clock poll grid times (UTC).
-_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
-
 # Third-party imports.
 from typing import Any, Callable, Literal, TypeVar
 
@@ -118,7 +115,12 @@ from telegram import (
     action_device_and_type,
 )
 
+# Epoch used to compute wall-clock poll grid times (UTC).
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 
+
+# Parameter object: fields deliberately mirror the config sources.
+# pylint: disable=too-many-instance-attributes
 @dataclass(frozen=True)
 class LoadManagerConfig:
     """Configuration for LoadManager initialization.
@@ -2282,7 +2284,7 @@ class LoadManager:
         ``self._plug_poll_stop`` is false.
         """
         while not self._plug_poll_stop.is_set():
-            wait = self._wait_for_next_poll()
+            self._wait_for_next_poll()
             if self._plug_poll_stop.is_set():
                 break
             try:

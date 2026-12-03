@@ -434,6 +434,29 @@
     })
   }
 
+  // Hamburger menu: collapse after a link, an outside click, or Escape.
+  // <details> handles the open/close toggle itself; this only adds the
+  // dismiss affordances users expect from a menu.
+  var appMenu = document.querySelector('.app-bar__menu')
+  if (appMenu) {
+    var closeMenu = function () { appMenu.removeAttribute('open') }
+    appMenu.addEventListener('click', function (ev) {
+      if (ev.target.closest && ev.target.closest('a')) { closeMenu() }
+    })
+    document.addEventListener('click', function (ev) {
+      if (appMenu.hasAttribute('open') && !appMenu.contains(ev.target)) {
+        closeMenu()
+      }
+    })
+    document.addEventListener('keydown', function (ev) {
+      if (ev.key === 'Escape' && appMenu.hasAttribute('open')) {
+        closeMenu()
+        var toggle = appMenu.querySelector('summary')
+        if (toggle) { toggle.focus() }
+      }
+    })
+  }
+
   syncConnection()
   scheduleReload()
 })()

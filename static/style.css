@@ -127,6 +127,79 @@ button.app-bar__link {
   text-decoration: underline;
 }
 
+/* ── App-bar hamburger menu ────────────────────────────────────────────── */
+.app-bar__menu {
+  position: relative;
+}
+
+.app-bar__menu-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  cursor: pointer;
+  color: var(--color-load);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  list-style: none;
+}
+
+.app-bar__menu-toggle::-webkit-details-marker {
+  display: none;
+}
+
+.app-bar__menu-toggle:focus-visible {
+  outline: 2px solid var(--color-load);
+  outline-offset: 2px;
+}
+
+.app-bar__menu[open] .app-bar__menu-toggle {
+  background: var(--color-sunken);
+}
+
+.app-bar__menu-icon {
+  display: block;
+  width: 1rem;
+  height: 2px;
+  border-radius: 1px;
+  background: currentColor;
+  box-shadow: 0 -5px 0 currentColor, 0 5px 0 currentColor;
+}
+
+.app-bar__menu-panel {
+  position: absolute;
+  top: calc(100% + var(--space-xs));
+  right: 0;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 10rem;
+  padding: var(--space-xs);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+
+.app-bar__menu-link {
+  display: block;
+  padding: 0.45rem 0.75rem;
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--color-load);
+  text-decoration: none;
+  white-space: nowrap;
+  border-radius: var(--radius-sm);
+}
+
+.app-bar__menu-link:hover,
+.app-bar__menu-link:focus-visible {
+  background: var(--color-sunken);
+}
+
 .live-indicator {
   display: inline-flex;
   align-items: center;

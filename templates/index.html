@@ -45,12 +45,17 @@
   </button>
   {% endif %}
   <div class="app-bar__spacer" aria-hidden="true"></div>
-  <nav class="app-bar__nav" aria-label="Reports">
-    <a class="app-bar__link" href="api/v1/tou">TOU</a>
-    <span class="app-bar__auth" id="auth-state" hidden>
-      <a class="app-bar__link" id="auth-link" href="oidc/signin">Sign in</a>
-    </span>
-  </nav>
+  <details class="app-bar__menu">
+    <summary class="app-bar__menu-toggle" aria-label="Menu" title="Menu">
+      <span class="app-bar__menu-icon" aria-hidden="true"></span>
+    </summary>
+    <nav class="app-bar__menu-panel" aria-label="Reports">
+      <a class="app-bar__menu-link" href="api/v1/tou">TOU</a>
+      <div class="app-bar__auth" id="auth-state" hidden>
+        <a class="app-bar__menu-link" id="auth-link" href="oidc/signin">Sign in</a>
+      </div>
+    </nav>
+  </details>
 </header>
 
 <main id="metrics-section" class="metrics-wrap container">
