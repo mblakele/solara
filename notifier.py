@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, time
 import logging
+import threading
 from typing import Any, Protocol
 
 from telegram import (
@@ -45,18 +46,30 @@ class Notifier:
     def __init__(self, owner: NotifierOwner) -> None:
         self._owner = owner
         self.events: list[NotificationEvent] = []
+        # The plug poller queues and drains from its own thread while the
+        # load-management loop does the same after each cycle. The lock
+        # keeps an append from interleaving with a drain (which would
+        # duplicate or lose an event).
+        self._lock = threading.Lock()
 
     # ── Queue plumbing ────────────────────────────────────────────────
 
     def replace(self, events: list[NotificationEvent]) -> None:
         """Replace the pending queue (test seam)."""
-        self.events = list(events)
+        with self._lock:
+            self.events = list(events)
 
     def drain(self) -> list[NotificationEvent]:
         """Return every pending event and empty the queue."""
-        events = list(self.events)
-        self.events.clear()
+        with self._lock:
+            events = list(self.events)
+            self.events.clear()
         return events
+
+    def _enqueue(self, event: NotificationEvent) -> None:
+        """Append one event to the pending queue, thread-safely."""
+        with self._lock:
+            self.events.append(event)
 
     def _sender_ready(self, label: str) -> bool:
         """Return True when a configured sender is available."""
@@ -138,7 +151,7 @@ class Notifier:
             )
             return False
 
-        self.events.append(event)
+        self._enqueue(event)
         device_names = ", ".join(action.device_name for action in actions)
         logger.info(
             "Telegram notification queued: devices=%s gap=%+.1f Wh",
@@ -165,7 +178,7 @@ class Notifier:
             )
             return False
         event = build_error_notification(error_msg, now=now, login_url=login_url)
-        self.events.append(event)
+        self._enqueue(event)
         logger.info("Auth error notification queued: error=%s", error_msg)
         return True
 
@@ -181,7 +194,7 @@ class Notifier:
             "permanently missing"
         )
         event = build_error_notification(message, now=now)
-        self.events.append(event)
+        self._enqueue(event)
         logger.error("Drift alert notification queued: %s", message)
         return True
 
@@ -194,7 +207,7 @@ class Notifier:
             "(no fresh data this cycle)"
         )
         event = build_error_notification(message, now=now)
-        self.events.append(event)
+        self._enqueue(event)
         logger.error("Fetch-fatal notification queued: %s", message)
         return True
 
@@ -203,7 +216,7 @@ class Notifier:
         if not self._sender_ready("Stale-data"):
             return False
         event = build_error_notification(message, now=now)
-        self.events.append(event)
+        self._enqueue(event)
         logger.error("Stale-data notification queued: %s", message)
         return True
 
@@ -212,7 +225,7 @@ class Notifier:
         if not self._sender_ready("Pipeline-stall"):
             return False
         event = build_error_notification(message, now=now)
-        self.events.append(event)
+        self._enqueue(event)
         logger.error("Pipeline-stall notification queued: %s", message)
         return True
 
@@ -232,6 +245,6 @@ class Notifier:
             f"{start_str}-{end_str}"
         )
         event = build_error_notification(message, now=now)
-        self.events.append(event)
+        self._enqueue(event)
         logger.warning("Out-of-range notification queued: %s", message)
         return True

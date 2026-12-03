@@ -414,6 +414,9 @@ class LoadManager:
         # trusted rate (or None) is kept for early-exit result payloads.
         self.gap_trend = GapTrendTracker()
         self._last_gap_trend_wh_per_s: float | None = None
+        # Most recent predicted Wh from a completed async phase. Out-of-cycle
+        # alerts (plug-poll external flips) reuse it as the message headline.
+        self._last_adjusted_wh: float | None = None
         # Tracks the last known at_home value from Location telemetry snapshots.
         # Preserved when Location is absent so the requires_home_check gate in
         # GapMinder doesn't incorrectly block Tesla decisions.
@@ -424,13 +427,13 @@ class LoadManager:
         self._last_plug_sync_at: datetime | None = None
         # Per-plug throttle for metrics-refresh probing: re-pull a plug at
         # most once per _plug_poll_interval_secs so the vocolinc shadow API
-        # stays bounded on the fast (~5s) plug-poll cadence while still
-        # catching a plug turned on 5-10s after a QH boundary.
+        # stays bounded on the fixed plug-poll cadence while still catching
+        # a plug turned on shortly after a QH boundary.
         self._plug_last_pulled_at: dict[str, datetime] = {}
         # Fixed-cadence plug-state poller: a daemon thread that refreshes
-        # plug states every ~5s regardless of load-management state, so a
-        # turn-on 5-10s after a QH boundary is observed within ~5s. Started
-        # after LoadManager init via start_background_services().
+        # plug states on the 10s/40s grid regardless of load-management
+        # state, so a turn-on 5-10s after a QH boundary is observed within
+        # ~10s. Started after LoadManager init via start_background_services().
         self._plug_poll_stop: threading.Event = threading.Event()
         self._plug_poll_thread: threading.Thread | None = None
         self._plug_poll_interval_secs = cfg.plug_poll_interval_secs
@@ -2150,17 +2153,14 @@ class LoadManager:
         GapMinder makes decisions based on current conditions. Daily ON-time books
         move via note_desired_transition, exactly as for managed decisions.
 
-        A per-plug throttle bounds API pressure: each plug is re-queried at most
-        once per ``config_interval_secs`` (``self._plug_last_pulled_at``). The
-        metrics-refresh vector (see ``refresh_plug_states``) drives most pulls on
-        the ~15s cadence, so plug state stays fresh even while load management is
-        idle. Plugs within the ceiling are skipped; ``_last_plug_sync_at`` only
-        updates when a pull happens.
-
         A mismatch is credited to our own command only while that command's
         observation window is open (``_command_may_be_in_flight``). Once the
         window expires, an unchanged reading is reality: the manager adopts
         it instead of holding a belief the plug contradicts forever.
+
+        Every plug is queried on each call. The fixed plug poller
+        (``refresh_plug_states``) carries the per-plug throttle; this
+        cycle-path sync is ungated so a decision always sees fresh state.
 
         Returns:
             Synthetic PendingEffects for reconciled external flips (empty
@@ -2242,14 +2242,14 @@ class LoadManager:
         return external
 
     async def refresh_plug_states(self) -> list[PendingEffect]:
-        """Refresh plug states at the fixed ~5s plug-poll cadence.
+        """Refresh plug states at the fixed 30s plug-poll cadence.
 
         Runs the full plug-state reconcile on an async background thread,
         re-pulling each plug at most once per ``_plug_poll_interval_secs``
-        so the vocolinc shadow API stays bounded on the ~5s cadence while
-        still catching a plug turned on 5-10s after a QH boundary. This is
-        the single vector that keeps plug state fresh even when load
-        management is idle or between load cycles.
+        so the vocolinc shadow API stays bounded while still catching a
+        plug turned on shortly after a QH boundary. This is the single
+        vector that keeps plug state fresh even when load management is
+        idle or between load cycles.
 
         Returns:
             Synthetic PendingEffects for reconciled external flips.
@@ -2288,9 +2288,29 @@ class LoadManager:
             if self._plug_poll_stop.is_set():
                 break
             try:
-                asyncio.run(self.refresh_plug_states())
+                self._poll_plug_states_once()
             except Exception:  # noqa: BLE001
                 logger.warning("Plug-state poll pass failed", exc_info=True)
+
+    def _poll_plug_states_once(self) -> None:
+        """Run one poll pass and alert any external flips it reconciles.
+
+        The poller runs outside the load-management cycle. It must queue
+        and send the synthetic external effects itself, because it closes
+        the desired/actual mismatch: the next cycle then sees
+        ``desired == actual`` and would queue nothing.
+        """
+        external = asyncio.run(self.refresh_plug_states())
+        if not external:
+            return
+        self._queue_surplus_notification(
+            actions=external,
+            predicted_wh=self._notification_predicted_wh(),
+            target_wh=self.target_wh,
+            dry_run=self.dry_run,
+            now=self._clock.now(),
+        )
+        self._send_pending_notifications_sync()
 
     def _wait_for_next_poll(self) -> float:
         """Wait until the next phase-aligned poll time, in seconds."""
@@ -2341,8 +2361,6 @@ class LoadManager:
             except Exception:
                 pass
             self._plug_poll_thread = None
-
-
 
     def _command_may_be_in_flight(self, dev_state: DeviceState) -> bool:
         """Return True while an issued plug command may still be landing.
@@ -2451,6 +2469,17 @@ class LoadManager:
             now,
             runtime_today_secs=runtime,
         )
+
+    def _notification_predicted_wh(self) -> float:
+        """Return the predicted Wh headline for out-of-cycle alerts.
+
+        The plug poller has no fresh gap of its own. It reuses the most
+        recent async-phase prediction so the alert headline stays
+        meaningful; before the first cycle it falls back to the target.
+        """
+        if self._last_adjusted_wh is not None:
+            return self._last_adjusted_wh
+        return self.target_wh
 
     def _queue_auth_error_notification(
         self,
@@ -3040,6 +3069,18 @@ class LoadManager:
         else:
             early, external_actions = await self._async_sync_and_check_sentinel()
             if early is not None:
+                # The sentinel gate disables load management for this cycle,
+                # but it must not swallow the alert for a plug flipped in the
+                # same sync. No corrected gap exists yet, so use the raw
+                # prediction as the headline.
+                if external_actions:
+                    self._queue_surplus_notification(
+                        actions=external_actions,
+                        predicted_wh=adjusted_wh,
+                        target_wh=self.target_wh,
+                        dry_run=dry_run,
+                        now=now,
+                    )
                 return early
         tesla_state, tesla_error, tesla_login_url = (
             await self._fetch_tesla_state_async(now=now)
@@ -3073,6 +3114,7 @@ class LoadManager:
         self._check_out_of_range_alert(now)
         # Hysteresis guard uses corrected gap so in-flight Tesla draw is counted.
         if abs(corrected_gap_wh) <= self.engine.HYSTERESIS_WH:
+            self._last_adjusted_wh = corrected_adjusted_wh
             return AsyncPhaseResult(
                 tesla_state=tesla_state,
                 tesla_error=tesla_error,
@@ -3110,6 +3152,7 @@ class LoadManager:
         if self.tesla_ctrl is not None and hasattr(self.tesla_ctrl, "maybe_refresh_token"):
             await self.tesla_ctrl.maybe_refresh_token()
 
+        self._last_adjusted_wh = corrected_adjusted_wh
         return AsyncPhaseResult(
             tesla_state=tesla_state,
             tesla_error=tesla_error,

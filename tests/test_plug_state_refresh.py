@@ -11,12 +11,13 @@ is idle, without hammering the vocolinc API.
 import asyncio
 
 from datetime import datetime, timedelta, timezone
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 from clock import FakeClock
 from load_controllers import PlugController
 from load_manager import LoadManager, LoadManagerConfig
-from load_models import CycleContext, PlugConfig
+from load_models import CycleContext, DeviceState, PlugConfig
+from telegram import TelegramSender
 from tests.helpers import _make_metrics_with_wh
 
 
@@ -51,6 +52,35 @@ def _make_mgr(now: datetime) -> tuple[LoadManager, PlugController]:
 def _get_state_calls(mgr: LoadManager) -> int:
     """Return how many times the plug controller was pulled."""
     return mgr.plug_ctrl.get_state.call_count  # type: ignore[attr-defined]
+
+
+def _make_alert_mgr(now: datetime) -> tuple[LoadManager, PlugController]:
+    """Build a non-dry-run manager whose poller can send Telegram alerts."""
+    plugs = {
+        "heater": PlugConfig(
+            name="heater", accessory_id="h1", power_watts=2000.0, priority=10,
+        ),
+    }
+    plug_ctrl = PlugController(plugs)
+    original_get_state = plug_ctrl.get_state
+    plug_ctrl.get_state = AsyncMock(side_effect=original_get_state)  # type: ignore[method-assign]
+    sender = MagicMock(spec=TelegramSender)
+    sender.is_configured = True
+    mgr = LoadManager(LoadManagerConfig(
+        metrics_fetch=lambda: _make_metrics_with_wh("main_panel", -2000.0),
+        plug_ctrl=plug_ctrl,
+        tesla_ctrl=None,
+        target_wh=-500,
+        nbc_device="main_panel",
+        enabled=True,
+        dry_run=False,
+        config_interval_secs=30,
+        plug_poll_interval_secs=30,
+        telegram_sender=sender,
+    ))
+    mgr._clock = FakeClock(now)
+    mgr._telegram_devices = {"heater": {"turn_on", "turn_off"}}
+    return mgr, plug_ctrl
 
 
 def test_refresh_plug_states_pulls_every_plug_on_first_call() -> None:
@@ -142,3 +172,42 @@ def test_next_poll_time_aligns_to_10s_and_40s_marks() -> None:
 
     now = datetime(2026, 9, 5, 15, 16, 45, tzinfo=timezone.utc)  # :16:45.000
     assert mgr._next_poll_time(now) == datetime(2026, 9, 5, 15, 17, 10, tzinfo=timezone.utc)
+
+
+def test_poll_pass_alerts_on_external_flip() -> None:
+    """A poll-detected external flip queues and sends a Telegram alert.
+
+    The poller runs outside the load-management cycle, so it must not
+    discard the synthetic external effects it reconciles. Without this,
+    the next cycle sees desired == actual and no alert is ever queued.
+    """
+    now = datetime(2026, 9, 5, 19, 0, 10, tzinfo=timezone.utc)
+    mgr, plug_ctrl = _make_alert_mgr(now)
+    plug_ctrl._state["heater"] = True  # type: ignore[attr-defined]
+    mgr.state.devices["heater"] = DeviceState(
+        name="heater", desired_state=False, actual_state=False, last_toggle=None,
+    )
+
+    mgr._poll_plug_states_once()
+
+    sender = mgr.telegram_sender
+    assert sender is not None
+    assert sender.send_notification_sync.call_count == 1  # type: ignore[attr-defined]
+    event = sender.send_notification_sync.call_args.args[0]  # type: ignore[attr-defined]
+    assert "🟢 heater" in event.format_message()
+
+
+def test_poll_pass_does_not_alert_without_external_flip() -> None:
+    """A steady-state poll pass sends nothing."""
+    now = datetime(2026, 9, 5, 19, 0, 10, tzinfo=timezone.utc)
+    mgr, plug_ctrl = _make_alert_mgr(now)
+    mgr.state.devices["heater"] = DeviceState(
+        name="heater", desired_state=False, actual_state=False, last_toggle=None,
+    )
+
+    mgr._poll_plug_states_once()
+
+    sender = mgr.telegram_sender
+    assert sender is not None
+    assert sender.send_notification_sync.call_count == 0  # type: ignore[attr-defined]
+

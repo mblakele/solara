@@ -161,6 +161,14 @@ drift checks.
   the external-flip reconcile (an actual change records the synthetic effect, debounce bump and
   runtime book; an unchanged reading past the observation window is adopted as reality — the
   2026-10-26 water heater held desired=on for 33 min against a plug that never reported on)
+- **test_external_telegram_alert.py**
+  external flips alert as managed actions do: the sync hands back the synthetic effect, a
+  turn_off line carries today's runtime, a turn_on line does not, the whitelist and dry-run
+  gates still apply, and a sentinel turn-on still alerts the flips found in the same sync
+- **test_plug_state_refresh.py**
+  the fixed plug-poll vector: per-plug throttle, no-pull with no plugs, the 10s/40s phase
+  grid, and a poll-detected external flip queuing and sending its own Telegram alert (the
+  poller closes the mismatch, so no later cycle can alert it)
 - **test_residual_feedback_replay.py**
   the meter-feedback harness (event-driven counterfactual meter + closed-loop residual policy
   over both 2026-10-14 quarters; symmetric margin pinned harmful in B)

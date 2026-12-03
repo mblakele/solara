@@ -144,3 +144,29 @@ def test_external_flip_no_alert_in_dry_run() -> None:
 
     assert mgr._pending_notifications == []
     assert mgr.state.snapshot_effects() == []
+
+
+def test_sentinel_on_still_alerts_external_flip() -> None:
+    """A sentinel turn-on short-circuits the cycle but still alerts the flip.
+
+    The sentinel gate disables load management for the cycle; that must not
+    swallow the Telegram alert for a plug flipped in the same sync.
+    """
+    now = datetime(2026, 9, 14, 12, 0, 0, tzinfo=timezone.utc)
+    mgr = _make_mgr(now)
+    mgr.plug_ctrl._state["pool_pump"] = False  # type: ignore[attr-defined]
+    mgr.state.devices["pool_pump"] = DeviceState(
+        name="pool_pump", desired_state=True, actual_state=True,
+        last_toggle=None,
+    )
+
+    with patch.object(mgr, "is_sentinel_on", return_value=True):
+        result = asyncio.run(mgr._cycle_async_phase_body(
+            9500.0, -10000.0, now, 600, False,
+            data_point_at=now,
+        ))
+
+    assert result.sentinel_on is True
+    assert len(mgr._pending_notifications) == 1
+    assert "🔘 pool_pump" in mgr._pending_notifications[0].format_message()
+
