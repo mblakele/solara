@@ -254,6 +254,16 @@ drift checks.
   one wall-clock `predicted_wh` on early-, late-, and mixed-rate quarters; and
   `qh_seconds_remaining` matching the inline reference across midnight and both
   DST transitions
+- **test_pyemvue_contract.py**
+  the real-pyemvue surface Solara depends on (the rest of the suite mocks
+  `vue`): the `Scale`/`Unit` values the API calls pass through, `Unit.WATTS`
+  staying removed, the `login()` keyword set behind the token/password
+  fallback, `get_devices()` JSON parsing (`channels` a list, `connected` from
+  `deviceConnected`), and `get_chart_usage()`'s signature, request URL, and
+  return tuple at both scales; plus the dependency cap — pyproject must keep
+  `pyemvue<0.19` and the installed distribution must sit inside the declared
+  window, so a 0.19 upgrade stays deliberate (lift the cap, re-run these
+  tests)
 
 ## Removed
 
