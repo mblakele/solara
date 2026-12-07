@@ -40,18 +40,31 @@
     {% set period_status = load_management.last_cycle_result.status if load_management and load_management.last_cycle_result else "ok" %}
     {% set period_warn = _status_is_warn(period_status) %}
     {% set period_label = _status_label(period_status) %}
-    {# Headline fallback chain: incomplete QH1 forecast → complete QH1 raw
-       total → the last completed quarter's raw total (QH2), which keeps the
-       card showing the last known complete value while we wait for fresh
-       data instead of a stale wall-clock extrapolation from the finished
-       quarter. #}
-    {% set headline_wh = none %}
-    {% if qh1 is not none and qh1.predicted_wh is not none %}
-      {% set headline_wh = qh1.predicted_wh %}
-    {% elif qh1 is not none and qh1.complete %}
-      {% set headline_wh = qh1.raw_wh %}
+    {# Previous-QH fallback chain: incomplete QH1 forecast → complete QH1
+       raw total → the most recent completed quarter that still has data
+       (QH2, then QH3, then QH4). This keeps every cell on the card showing
+       the last known complete value while we wait for fresh data. QH2 can
+       be empty after a short finished quarter, so the fallback must not
+       stop there; otherwise the card reverts to placeholders while QH3/QH4
+       still hold values. #}
+    {% set headline_key = none %}
+    {% if qh1 is not none and (qh1.predicted_wh is not none or qh1.complete) %}
+      {% set headline_key = "QH1" %}
     {% elif qh2 is not none %}
-      {% set headline_wh = qh2.raw_wh %}
+      {% set headline_key = "QH2" %}
+    {% elif vd.nbc.get("QH3") is not none %}
+      {% set headline_key = "QH3" %}
+    {% elif vd.nbc.get("QH4") is not none %}
+      {% set headline_key = "QH4" %}
+    {% endif %}
+    {% set headline_qh = vd.nbc.get(headline_key) if headline_key is not none else none %}
+    {% set headline_wh = none %}
+    {% if headline_qh is not none %}
+      {% if headline_qh.predicted_wh is not none %}
+        {% set headline_wh = headline_qh.predicted_wh %}
+      {% else %}
+        {% set headline_wh = headline_qh.raw_wh %}
+      {% endif %}
     {% endif %}
     {% set fcast_target = load_management.target_wh if load_management and load_management.target_wh is defined and load_management.target_wh is not none else none %}
     {% set fcast_hyst = diag.hysteresis_wh if diag and diag.hysteresis_wh is defined and diag.hysteresis_wh is not none else none %}
@@ -63,9 +76,13 @@
         {% set fcast_class = " forecast__value--gen" %}
       {% endif %}
     {% endif %}
-    <div class="forecast__value{{ fcast_class }}">
-      {% if headline_wh is not none %}
-      {{ _fmt_wh(headline_wh) }}<span class="forecast__unit">Wh</span><span class="forecast__period{{ ' forecast__period--warn' if period_warn else '' }}">{{ period_label }}</span>
+    {% set headline_text = _fmt_wh(headline_wh) if headline_wh is not none else none %}
+    {# A displayed zero has no sign, so reserve the sign's width to keep the
+       digit aligned with signed values such as +1 and -1. #}
+    {% set zero_class = " forecast__value--zero" if headline_text == "0" else "" %}
+    <div class="forecast__value{{ fcast_class }}{{ zero_class }}">
+      {% if headline_text is not none %}
+      {{ headline_text }}<span class="forecast__unit">Wh</span><span class="forecast__period{{ ' forecast__period--warn' if period_warn else '' }}">{{ period_label }}</span>
       {% else %}
       <span class="forecast__placeholder">—</span><span class="forecast__period{{ ' forecast__period--warn' if period_warn else '' }}">{{ period_label }}</span>
       {% endif %}
@@ -74,9 +91,13 @@
 
     {% set qh1_prediction_w = qh1.prediction_w if qh1 is not none else none %}
     {% set w = 60 * qh1_prediction_w if qh1_prediction_w is not none else none %}
-    {# Period is the current QH1 total only. With no QH1 the headline falls
-       back to QH2, so repeating QH2 here would show one value twice. #}
-    {% set period_raw = qh1.raw_wh if qh1 is not none else none %}
+    {# All three stat cells describe the same quarter as the headline. For a
+       completed fallback quarter, the average rate comes from its 15-minute
+       total: Wh/min = raw_wh / 15, Watts = raw_wh * 4. #}
+    {% set period_raw = headline_qh.raw_wh if headline_qh is not none else none %}
+    {% if w is none and period_raw is not none %}
+      {% set w = period_raw / 15.0 %}
+    {% endif %}
     <dl class="details">
       <div class="details__stat">
         <dt>Period</dt>
@@ -214,10 +235,11 @@
          payload map carries one entry per QH slot; without it the pills
          fall back to the current target. #}
       {% set hist_env = load_management.get("history_targets") if load_management else none %}
-      {# QH2 is the headline when QH1 is absent; start at QH3 so the same
-         value is not shown twice. #}
-      {% set hist_keys = ["QH3", "QH4"] if qh1 is none else ["QH2", "QH3", "QH4"] %}
+      {# Recent lists the completed quarters below the headline. Skip the
+         headline slot so the fallback value is not shown twice. #}
+      {% set hist_keys = ["QH2", "QH3", "QH4"] %}
       {% for qh_key in hist_keys %}
+      {% if qh_key != headline_key %}
       {% set qh = vd.nbc.get(qh_key) %}
       {% if qh is not none and qh is not false %}
       {% set qh_env = hist_env.get(qh_key) if hist_env else none %}
@@ -232,6 +254,7 @@
       {% endif %}
       {% endif %}
       <span class="history__pill{{ pill_class }}">{{ _fmt_wh(qh.raw_wh) }}</span>
+      {% endif %}
       {% endif %}
       {% endfor %}
     </div>

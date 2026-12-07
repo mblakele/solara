@@ -278,8 +278,8 @@ class TestStaleSliceForecast(unittest.TestCase):
         self.assertIsNotNone(result.nbc.qh3)
         self.assertAlmostEqual(result.nbc.qh3.raw_wh, 3.136)
 
-    def test_template_shows_finalized_quarter_once(self) -> None:
-        """QH2 finalized: headline is its value; +3 appears only in Recent."""
+    def test_template_shows_previous_qh_values_in_stats(self) -> None:
+        """QH1 absent: headline and every stat cell keep QH2's values."""
         metrics = realistic_metrics()
         device = dict(metrics["devices"][0])
         nbc = dict(device["nbc"])
@@ -314,13 +314,17 @@ class TestStaleSliceForecast(unittest.TestCase):
         # -0.1367 renders as 0, not -0.
         self.assertIn('0<span class="forecast__unit">Wh', html)
         self.assertNotIn("-0<span", html)
+        # The stats fall back to the same completed quarter as the headline:
+        # Period 0, Wh/min 0, Watts 0; no placeholder cells.
+        self.assertIn("<dd>0</dd>", html)
+        self.assertNotIn("<dd>—</dd>", html)
+        # QH3 is still only in Recent, not repeated beside the headline.
         self.assertEqual(html.count("+3"), 1)
         self.assertIn("-1", html)
-        self.assertIn("<dd>—</dd>", html)
         self.assertIn("stale data", html)
 
-    def test_template_shows_dash_when_finished_quarter_is_short(self) -> None:
-        """A short finished quarter shows an em dash, not an older value."""
+    def test_template_falls_back_past_empty_qh2_to_previous_completed(self) -> None:
+        """A short finished quarter leaves QH2 empty: QH3 supplies every value."""
         metrics = realistic_metrics()
         device = dict(metrics["devices"][0])
         nbc = dict(device["nbc"])
@@ -350,11 +354,48 @@ class TestStaleSliceForecast(unittest.TestCase):
                 freshness=None,
             )
 
-        self.assertIn("forecast__placeholder", html)
-        self.assertEqual(html.count("+3"), 1)
-        self.assertIn("-1", html)
-        self.assertIn("<dd>—</dd>", html)
+        self.assertNotIn("forecast__placeholder", html)
+        self.assertIn('+3<span class="forecast__unit">Wh', html)
+        # Period is the fallback quarter's raw Wh; Wh/min and Watts are derived
+        # from the same 15-minute total (3.136 Wh -> +0.2 Wh/min, 13 W).
+        self.assertIn("<dd>+3</dd>", html)
+        self.assertIn("<dd>+0.2</dd>", html)
+        self.assertIn("<dd>13</dd>", html)
+        # The headline quarter is not repeated in Recent; QH4 remains there.
+        self.assertEqual(html.count("+3"), 2)
+        self.assertEqual(html.count("-1"), 1)
         self.assertIn("stale data", html)
+
+    def test_template_keeps_placeholders_when_no_quarter_has_data(self) -> None:
+        """With all four quarters empty, the card still renders placeholders."""
+        metrics = realistic_metrics()
+        device = dict(metrics["devices"][0])
+        nbc = dict(device["nbc"])
+        nbc["QH1"] = None
+        nbc["QH2"] = None
+        nbc["QH3"] = None
+        nbc["QH4"] = None
+        device["nbc"] = nbc
+        metrics = {"devices": [device]}
+        load_management = {
+            "last_cycle_result": {
+                "status": "no_incomplete_qh",
+                "diagnostics": {"hysteresis_wh": 5.0, "gap_wh": None},
+            },
+            "target_wh": 0,
+        }
+
+        with app_mod.app.test_request_context():
+            html = render_template(
+                "_metrics.html",
+                metrics=metrics,
+                load_management=load_management,
+                freshness=None,
+            )
+
+        self.assertIn("forecast__placeholder", html)
+        self.assertIn("<dd>—</dd>", html)
+        self.assertIn("waiting for data", html)
 
 
 def _device_metrics(

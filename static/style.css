@@ -307,6 +307,12 @@ button.app-bar__link {
   color: var(--color-load);
 }
 
+/* Zero has no leading sign. Reserve the sign's width so the digit lines up
+   with signed values such as +1 and -1. */
+.forecast__value--zero {
+  padding-left: 0.55em;
+}
+
 .forecast__unit {
   font-size: 0.5em;
   font-weight: 600;
