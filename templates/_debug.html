@@ -1,0 +1,17 @@
+{# Collapsed debug sections, rendered at the bottom of the forecast details
+   pane so they scroll with the rest of the supporting information.
+   Guarded by DEBUG on the caller side. #}
+{% if load_management and metrics.debug %}
+<details class="debug-details">
+  <summary class="debug-details__summary">Load management (debug)</summary>
+  {% include "_load_management.html" %}
+</details>
+{% endif %}
+{% if metrics.debug %}
+<details class="debug-details">
+  <summary class="debug-details__summary">Metrics (debug)</summary>
+  <div class="debug">
+  <pre>{{ metrics }}</pre>
+  </div>
+</details>
+{% endif %}

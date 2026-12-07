@@ -290,6 +290,36 @@ class TestApp(unittest.TestCase):
         # The guard renders an empty svg even without per_second_data.
         self.assertIn("</svg>", html)
 
+    def test_debug_sections_scroll_inside_details_pane(self) -> None:
+        """Debug sits at the bottom of the last NBC card's details pane."""
+        from flask import render_template
+
+        nbc = realistic_metrics()["devices"][0]["nbc"]
+        metrics = {
+            "debug": True,
+            "devices": [
+                {"name": "with-nbc", "nbc": nbc, "per_second_data": [0.001]},
+                {"name": "no-nbc", "nbc": {}, "per_second_data": [0.001]},
+            ],
+        }
+        with app.test_request_context():
+            html = render_template(
+                "index.html",
+                metrics=metrics,
+                load_management=None,
+                refresh_secs=None,
+            )
+        details = html.index('<div class="forecast__details">')
+        history = html.index('aria-label="Earlier quarter-hours"')
+        debug = html.index("Metrics (debug)")
+        article_end = html.index("</article>")
+        self.assertLess(details, history)
+        self.assertLess(history, debug)
+        self.assertLess(debug, article_end)
+        self.assertNotIn(
+            '<details class="debug-details container">', html
+        )
+
     def _forecast_value_markup(self, predicted_wh: float) -> str:
         """Render the index template and return the forecast-value markup."""
         from flask import render_template

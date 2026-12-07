@@ -20,6 +20,15 @@
   <span class="freshness__text">data age <b class="freshness__age">{{ freshness.age_secs }}s</b> · next ~<b class="freshness__next">{{ freshness.next_update_secs }}s</b></span>
 </div>
 {% endif %}
+{# Track whether a rendered card carried the debug block. Empty dashboards
+   and cards without NBC data fall back to the page-level position below. #}
+{% set debug_in_details = namespace(value=false) %}
+{# Debug goes in the last NBC card. A trailing device without NBC data must
+   not push it back out to the page footer. #}
+{% set last_nbc = namespace(index=0) %}
+{% for vd in metrics.devices %}
+  {% if vd.nbc %}{% set last_nbc.index = loop.index %}{% endif %}
+{% endfor %}
 {% for vd in metrics.devices %}
   {% if vd.nbc %}
   {% set qh1 = vd.nbc.get("QH1") %}
@@ -263,7 +272,16 @@
       {% endif %}
       {% endfor %}
     </div>
+    {# Debug belongs to the scrolling details pane, not the page footer. The
+       last card carries it so it sits at the bottom of the right-hand cell. #}
+    {% if loop.index == last_nbc.index %}
+    {% include "_debug.html" %}
+    {% set debug_in_details.value = true %}
+    {% endif %}
     </div>
   </article>
   {% endif %}
 {% endfor %}
+{% if not debug_in_details.value %}
+{% include "_debug.html" %}
+{% endif %}
