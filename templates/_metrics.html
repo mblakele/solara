@@ -26,6 +26,8 @@
   {% set qh2 = vd.nbc.get("QH2") %}
   {% set diag = load_management.last_cycle_result.diagnostics if load_management and load_management.last_cycle_result else none %}
   <article class="forecast">
+    {# Summary stays visible while the details pane scrolls in landscape. #}
+    <div class="forecast__summary">
     <header class="forecast__header">
       <div class="forecast__heading">
         <span class="device-name">{{ vd.name }}</span>
@@ -87,6 +89,9 @@
       <span class="forecast__placeholder">—</span><span class="forecast__period{{ ' forecast__period--warn' if period_warn else '' }}">{{ period_label }}</span>
       {% endif %}
     </div>
+    </div>
+
+    <div class="forecast__details">
     <div class="sparkline">{{ vd.per_second_data | default([]) | per_second_sparkline(bucket_secs=quantization_seconds | default(1)) | safe }}</div>
 
     {% set qh1_prediction_w = qh1.prediction_w if qh1 is not none else none %}
@@ -257,6 +262,7 @@
       {% endif %}
       {% endif %}
       {% endfor %}
+    </div>
     </div>
   </article>
   {% endif %}

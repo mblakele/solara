@@ -60,6 +60,8 @@ class TestQHBoundaryForecastLabel(unittest.TestCase):
         mock_lm = MagicMock()
         mock_lm.enabled = True
         mock_lm.target_wh = -500
+        mock_lm.target_wh_at.return_value = -500
+        mock_lm.hysteresis_wh_at.return_value = 0
         mock_lm.nbc_device = "test_nbc"
         mock_lm.state = MagicMock()
         mock_lm.state.devices = {}
