@@ -247,7 +247,7 @@ def test_get_current_qh_force_true_triggers_refetch():
             "devices": [
                 {
                     "nbc": {
-                        "QH2": {
+                        "QH1": {
                             "complete": False,
                             "predicted_wh": -1500.0,
                             "remaining_seconds": 600,
@@ -268,6 +268,42 @@ def test_get_current_qh_force_true_triggers_refetch():
     result2 = reader.get_current_qh(now=fixed_now, force=True)
     assert fetch_count == 1
     assert result2 is not None
+
+
+def test_parse_metrics_ignores_incomplete_qh2():
+    """An incomplete QH2 is display-only; the decision path reads QH1 only.
+
+    A finished-but-short trailing window is kept as a forecast in QH2 so the
+    card can show it. If ``_parse_metrics`` scanned QH2, the load manager
+    would treat that finished quarter as the live QH1 and extrapolate it with
+    the new quarter's remaining seconds.
+    """
+    now = datetime(2026, 12, 7, 22, 0, 21, tzinfo=timezone.utc)
+    reader = NBCReader(energy_cache=EnergyCache(ttl_seconds=30))
+    metrics = {
+        "_now": now,
+        "devices": [
+            {
+                "name": "test-device",
+                "nbc": {
+                    "QH1": None,
+                    "QH2": {
+                        "complete": False,
+                        "raw_wh": 506.2,
+                        "predicted_wh": 490.4,
+                        "remaining_seconds": 57,
+                        "samples_used": 843,
+                    },
+                },
+            }
+        ],
+    }
+
+    result = reader._parse_metrics(  # pylint: disable=protected-access
+        "test-device", metrics
+    )
+
+    assert result is None
 
 
 def test_get_current_qh_force_true_without_fetch_callable():

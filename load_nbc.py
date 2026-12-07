@@ -367,17 +367,19 @@ class NBCReader:
     def _parse_metrics(
         self, device_name: str, metrics_data: dict[str, Any] | None,
     ) -> ParsedMetricsQH | None:
-        """Parse metrics data and extract incomplete QH info.
+        """Parse metrics data and extract the incomplete QH1.
 
-        Maps hour-relative NBC quarters to clock-boundary semantics:
-        QH1 = most recent 15-min window (per _clock_boundary_windows).
+        Reads QH1 only. An incomplete QH2 is display-only (a short finished
+        trailing window keeps its forecast there for the card) and must never
+        reach the decision path.
 
         Args:
             device_name: Name of the VUE device to query (reserved for future use).
             metrics_data: The raw metrics dict from HourlyProjection, or None.
 
         Returns:
-            Dict with qh_name, predicted_wh, seconds_remaining, _data_lag_secs, or None.
+            ParsedMetricsQH for incomplete QH1, or None when QH1 is absent or
+            complete.
         """
         if metrics_data is None:
             return None
@@ -400,45 +402,34 @@ class NBCReader:
         if nbc is None:
             return None
 
-        qh_order = ["QH1", "QH2", "QH3", "QH4"]
-        incomplete_result: ParsedMetricsQH | None = None
+        qh_data = nbc.get("QH1")
+        if qh_data is None or qh_data.get("complete", True):
+            # Never return a complete quarter as a fallback — its data is
+            # stale and using it for load management causes incorrect
+            # decisions (e.g., turning off loads based on a completed
+            # quarter's 0 Wh). An incomplete QH2 is display-only: a short
+            # finished trailing window keeps its forecast there for the card.
+            return None
 
-        for qh_name in qh_order:
-            qh_data = nbc.get(qh_name)
-            if qh_data is None:
-                continue
-            if not qh_data.get("complete", True):
-                predicted_wh = qh_data.get("predicted_wh", 0)
-                # One time base (architecture-v2 C.2): both sides of this
-                # record come from wall-clock time, so predicted_wh and
-                # seconds_remaining always describe the same horizon.
-                now = metrics_data.get("_now")
-                if now is not None:
-                    remaining_seconds = max(0, qh_seconds_remaining(now))
-                else:
-                    remaining_seconds = qh_data.get(
-                        "remaining_seconds", NBCPeriod.PERIOD_SECS
-                    )
-                # Clock-boundary: the incomplete QH is always QH1 (most recent).
-                incomplete_result = ParsedMetricsQH(
-                    qh_name="QH1",
-                    predicted_wh=predicted_wh,
-                    seconds_remaining=remaining_seconds,
-                    data_lag_secs=metrics_data.get("_data_lag_secs", 0.0),
-                    samples_used=qh_data.get("samples_used"),
-                    raw_wh=qh_data.get("raw_wh"),
-                )
-                # Don't break — keep scanning for the last complete QH fallback.
-            else:
-                continue
-
-        # Return incomplete QH if found; otherwise return None.
-        # Never return a complete quarter as a fallback — its data is stale
-        # and using it for load management causes incorrect decisions
-        # (e.g., turning off loads based on a completed quarter's 0 Wh).
-        if incomplete_result is not None:
-            return incomplete_result
-        return None
+        predicted_wh = qh_data.get("predicted_wh", 0)
+        # One time base (architecture-v2 C.2): both sides of this record come
+        # from wall-clock time, so predicted_wh and seconds_remaining always
+        # describe the same horizon.
+        now = metrics_data.get("_now")
+        if now is not None:
+            remaining_seconds = max(0, qh_seconds_remaining(now))
+        else:
+            remaining_seconds = qh_data.get(
+                "remaining_seconds", NBCPeriod.PERIOD_SECS
+            )
+        return ParsedMetricsQH(
+            qh_name="QH1",
+            predicted_wh=predicted_wh,
+            seconds_remaining=remaining_seconds,
+            data_lag_secs=metrics_data.get("_data_lag_secs", 0.0),
+            samples_used=qh_data.get("samples_used"),
+            raw_wh=qh_data.get("raw_wh"),
+        )
 
 
 class EffectStore:

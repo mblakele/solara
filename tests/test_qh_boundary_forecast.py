@@ -145,15 +145,20 @@ class TestStaleSliceForecast(unittest.TestCase):
         self.assertEqual(nbc.inject_before, self.DATA_START)
         self.assertEqual(nbc.backfill_from, "QH2")
 
-    def test_stale_839_slice_leaves_qh2_empty(self) -> None:
-        """A 61 s short window is unknown: QH2 stays empty, backfill is QH3."""
+    def test_stale_839_slice_keeps_qh2_forecast(self) -> None:
+        """A 61 s short finished window keeps QH2 as a forecast, never empty."""
         instant = datetime(2026, 11, 5, 16, 30, 7, tzinfo=timezone.utc)
         nbc = _Projection(instant)._compute_nbc(  # pylint: disable=protected-access
             [0.001] * 839, 30, now=instant, data_start=self.DATA_START
         )
 
         self.assertIsNone(nbc.qh1)
-        self.assertIsNone(nbc.qh2)
+        self.assertIsNotNone(nbc.qh2)
+        self.assertFalse(nbc.qh2.complete)
+        self.assertAlmostEqual(nbc.qh2.raw_wh, 839.0)
+        self.assertEqual(nbc.qh2.samples_used, 839)
+        self.assertEqual(nbc.qh2.remaining_seconds, 61)
+        self.assertAlmostEqual(nbc.qh2.predicted_wh, 900.0)
         self.assertIsNone(nbc.qh3)
         self.assertIsNone(nbc.qh4)
         self.assertEqual(nbc.inject_before, self.DATA_START)
@@ -232,8 +237,8 @@ class TestStaleSliceForecast(unittest.TestCase):
         self.assertIsNotNone(result.nbc.qh4)
         self.assertAlmostEqual(result.nbc.qh4.raw_wh, -1.469)
 
-    def test_short_payload_leaves_qh2_empty_and_starts_at_qh3(self) -> None:
-        """The 839-sample case renders QH2 as unknown, QH3/QH4 from cache."""
+    def test_short_payload_keeps_qh2_forecast_and_starts_at_qh3(self) -> None:
+        """The 839-sample case forecasts QH2 and renders QH3/QH4 from cache."""
         result = _device_metrics(
             instant=datetime(2026, 11, 5, 16, 30, 7, tzinfo=timezone.utc),
             data_start=self.DATA_START,
@@ -251,7 +256,10 @@ class TestStaleSliceForecast(unittest.TestCase):
         )
 
         self.assertIsNone(result.nbc.qh1)
-        self.assertIsNone(result.nbc.qh2)
+        self.assertIsNotNone(result.nbc.qh2)
+        self.assertFalse(result.nbc.qh2.complete)
+        self.assertAlmostEqual(result.nbc.qh2.raw_wh, 839.0)
+        self.assertAlmostEqual(result.nbc.qh2.predicted_wh, 900.0)
         self.assertIsNotNone(result.nbc.qh3)
         self.assertAlmostEqual(result.nbc.qh3.raw_wh, 3.136)
         self.assertIsNotNone(result.nbc.qh4)
@@ -325,8 +333,12 @@ class TestStaleSliceForecast(unittest.TestCase):
         self.assertIn("-1", html)
         self.assertIn("stale data", html)
 
-    def test_template_falls_back_past_empty_qh2_to_previous_completed(self) -> None:
-        """A short finished quarter leaves QH2 empty: QH3 supplies every value."""
+    def test_template_shows_dash_when_no_qh1_or_qh2(self) -> None:
+        """With both headline slots empty, the card shows a dash.
+
+        QH3 is two quarters old. Promoting it into the headline presented a
+        +50 Wh total as if it were the just-completed quarter's value.
+        """
         metrics = realistic_metrics()
         device = dict(metrics["devices"][0])
         nbc = dict(device["nbc"])
@@ -356,17 +368,68 @@ class TestStaleSliceForecast(unittest.TestCase):
                 freshness=None,
             )
 
-        self.assertNotIn("forecast__placeholder", html)
-        self.assertIn('+3<span class="forecast__unit">Wh', html)
-        # Period is the fallback quarter's raw Wh; Wh/min and Watts are derived
-        # from the same 15-minute total (3.136 Wh -> +0.2 Wh/min, 13 W).
-        self.assertIn("<dd>+3</dd>", html)
-        self.assertIn("<dd>+0.2</dd>", html)
-        self.assertIn("<dd>13</dd>", html)
-        # The headline quarter is not repeated in Recent; QH4 remains there.
-        self.assertEqual(html.count("+3"), 2)
+        # QH2 is unknown, so the card shows placeholders. QH3's +3 is not
+        # promoted into the headline; it stays in Recent with QH4.
+        self.assertIn("forecast__placeholder", html)
+        self.assertNotIn('+3<span class="forecast__unit">Wh', html)
+        self.assertIn("<dd>—</dd>", html)
+        self.assertEqual(html.count("+3"), 1)
         self.assertEqual(html.count("-1"), 1)
         self.assertIn("stale data", html)
+
+    def test_template_keeps_finished_short_qh2_forecast(self) -> None:
+        """A short finished QH2 is shown as a forecast, not as an old quarter.
+
+        Incident 2026-12-07 22:00 UTC: QH2 was 843 samples (57 s short), so
+        its forecast was +490 Wh. The card showed QH3's +50 Wh instead, then
+        jumped to +490 Wh when the measured QH2 arrived.
+        """
+        metrics = realistic_metrics()
+        device = dict(metrics["devices"][0])
+        nbc = dict(device["nbc"])
+        nbc["QH1"] = None
+        nbc["QH2"] = dict(
+            complete=False,
+            raw_wh=506.20651386363636,
+            wh=506.20651386363636,
+            prediction_values=30,
+            prediction_w=-0.2772833333333333,
+            predicted_wh=490.22230786363633,
+            remaining_seconds=57,
+            samples_used=843,
+        )
+        nbc["QH3"] = dict(
+            nbc["QH3"] or {}, complete=True, raw_wh=49.535, wh=49.535
+        )
+        nbc["QH4"] = dict(
+            nbc["QH4"] or {}, complete=True, raw_wh=6.677, wh=6.677
+        )
+        device["nbc"] = nbc
+        metrics = {"devices": [device]}
+        load_management = {
+            "last_cycle_result": {
+                "status": "no_incomplete_qh",
+                "diagnostics": {"hysteresis_wh": 5.0, "gap_wh": None},
+            },
+            "target_wh": 0,
+        }
+
+        with app_mod.app.test_request_context():
+            html = render_template(
+                "_metrics.html",
+                metrics=metrics,
+                load_management=load_management,
+                freshness=None,
+            )
+
+        # QH2 is the headline forecast. The measured part is Period.
+        self.assertIn('+490<span class="forecast__unit">Wh', html)
+        self.assertNotIn("forecast__placeholder", html)
+        self.assertIn("<dd>+506</dd>", html)
+        # QH3's +50 and QH4's +7 are Recent only, never the headline.
+        self.assertEqual(html.count("+50<"), 1)
+        self.assertEqual(html.count("+7<"), 1)
+        self.assertIn("waiting for data", html)
 
     def test_template_keeps_placeholders_when_no_quarter_has_data(self) -> None:
         """With all four quarters empty, the card still renders placeholders."""

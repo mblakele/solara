@@ -832,8 +832,10 @@ Sample contiguity and its consequences: see "Per-second sample contiguity" above
   `util.classify_trailing_chunk` classifier, so the guard cannot drift apart. A
   `FINISHED_NEAR_FULL` slice (at most `constants.FINALIZE_MAX_SHORTFALL_SECS` short) is
   finalized with `util.complete_quarter`: its measured sum becomes QH2 and is never
-  forecast. A `FINISHED_SHORT` slice leaves QH2 empty, so the card shows an em dash
-  instead of moving an older quarter into the finished slot. A whole missing trailing
+  forecast. A `FINISHED_SHORT` slice keeps its partial samples as a forecast in QH2,
+  extrapolated over its own missing seconds, so the card shows the just-finished
+  quarter instead of moving an older quarter into the finished slot; that QH2 is
+  display-only and `NBCReader._parse_metrics` reads QH1 only. A whole missing trailing
   window (`n % 900 == 0`) is the complete-gap case: the last fetched complete quarter
   moves to QH3, not QH2. Injection starts at `backfill_from` (`"QH3"` for a short QH2) and
   skips every completed period at or after `inject_before = data_start`, because the

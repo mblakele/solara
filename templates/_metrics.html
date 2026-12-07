@@ -52,21 +52,18 @@
     {% set period_warn = _status_is_warn(period_status) %}
     {% set period_label = _status_label(period_status) %}
     {# Previous-QH fallback chain: incomplete QH1 forecast → complete QH1
-       raw total → the most recent completed quarter that still has data
-       (QH2, then QH3, then QH4). This keeps every cell on the card showing
-       the last known complete value while we wait for fresh data. QH2 can
-       be empty after a short finished quarter, so the fallback must not
-       stop there; otherwise the card reverts to placeholders while QH3/QH4
-       still hold values. #}
+       raw total → QH2 (measured, or a forecast when the finished trailing
+       window was short). QH1 covers the live quarter; QH2 is the quarter
+       that just ended. If QH2 is empty, that quarter is entirely missing, so
+       show the placeholder. QH3/QH4 are two and three quarters old: promoting
+       them into the headline presented a +50 Wh total as the just-completed
+       quarter's value, then the card jumped to +490 Wh when QH2 arrived.
+       They stay in Recent only. #}
     {% set headline_key = none %}
     {% if qh1 is not none and (qh1.predicted_wh is not none or qh1.complete) %}
       {% set headline_key = "QH1" %}
     {% elif qh2 is not none %}
       {% set headline_key = "QH2" %}
-    {% elif vd.nbc.get("QH3") is not none %}
-      {% set headline_key = "QH3" %}
-    {% elif vd.nbc.get("QH4") is not none %}
-      {% set headline_key = "QH4" %}
     {% endif %}
     {% set headline_qh = vd.nbc.get(headline_key) if headline_key is not none else none %}
     {% set headline_wh = none %}

@@ -19,6 +19,7 @@ from util import (
     TrailingChunkKind,
     classify_trailing_chunk,
     complete_quarter,
+    compute_nbc_quarter,
     compute_nbc_quarters,
     inject_completed_qh,
     qh_seconds_remaining,
@@ -213,9 +214,11 @@ class PredictionMixin:
         16:15 quarter were extrapolated with the 16:30 quarter's 875
         remaining seconds). A near-full finished window (at most
         ``FINALIZE_MAX_SHORTFALL_SECS`` short) becomes a measured QH2 with no
-        forecast. A genuinely short window leaves QH2 empty so the card shows
-        an em dash. ``util.classify_trailing_chunk`` is the same classifier
-        that ``EnergyCache.get_current_qh`` uses, so display and decision math
+        forecast. A genuinely short window keeps its partial samples as a
+        forecast in QH2, extrapolated over its own missing seconds, so the
+        card shows the just-finished quarter instead of an older one.
+        ``util.classify_trailing_chunk`` is the same classifier that
+        ``EnergyCache.get_current_qh`` uses, so display and decision math
         cannot drift apart.
 
         The result carries ``inject_before=data_start`` so injection never
@@ -270,9 +273,25 @@ class PredictionMixin:
                 values[:prefix_len],
                 prediction_window_seconds=prediction_window_seconds,
             )
+            # Keep the finished-but-short trailing chunk as a forecast in QH2
+            # instead of dropping it. The card then shows the just-finished
+            # quarter's best estimate (raw sum + the chunk's own missing
+            # seconds at its trailing rate) rather than promoting a two-
+            # quarter-old QH3 or showing a dash. The shortfall, not the new
+            # quarter's wall-clock remainder, bounds the extrapolation.
+            # This QH2 is display-only: NBCReader._parse_metrics reads QH1.
+            pending = (
+                compute_nbc_quarter(
+                    values[prefix_len:],
+                    prediction_window_seconds=prediction_window_seconds,
+                    seconds_remaining_override=trailing.shortfall_secs,
+                )
+                if trailing.sample_count > 0
+                else None
+            )
             return NBCQuarterSet(
                 qh1=None,
-                qh2=None,
+                qh2=pending,
                 qh3=base.qh1,
                 qh4=base.qh2,
                 inject_before=data_start,

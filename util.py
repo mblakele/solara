@@ -344,7 +344,9 @@ class NBCQuarter:
             Multiply by seconds to get Wh (e.g. ``predicted_wh`` does exactly
             that); it is NOT watts despite the historical ``_w`` suffix.
         predicted_wh: Extrapolated watt-hours for incomplete quarters.
-        remaining_seconds: Seconds remaining in the quarter for incomplete quarters.
+        remaining_seconds: Seconds from the sample tail to the end of the
+            quarter for incomplete quarters. For a finished-but-short window
+            this is the number of missing seconds, which bounds its forecast.
         samples_used: Number of per-second samples used for incomplete quarters.
     """
 
@@ -377,7 +379,9 @@ class NBCQuarterSet:
 
     Attributes:
         qh1: Most recent quarter-hour (incomplete if data is still arriving).
-        qh2: Second most recent quarter-hour (always complete).
+        qh2: Second most recent quarter-hour. Complete when 900 samples
+            arrived; when a finished trailing window is short, it carries the
+            partial forecast for that quarter (display-only).
         qh3: Third most recent quarter-hour (always complete).
         qh4: Fourth most recent quarter-hour (always complete).
         inject_before: When set, ``inject_completed_qh`` ignores completed
@@ -444,10 +448,11 @@ def compute_nbc_quarter(
             rate extrapolation when the quarter is incomplete. Defaults to
             ``DEFAULT_PREDICTION_WINDOW_SECS`` when ``None``. Caps at
             ``len(values)``. A value of 0 also falls back to the default.
-        seconds_remaining_override: Wall-clock seconds remaining in the
-            quarter, when known. When provided (and the quarter is
+        seconds_remaining_override: Seconds from the sample tail to the end
+            of the quarter, when known. When provided (and the quarter is
             incomplete), it replaces the sample-count-derived remainder so
             prediction and decision math share one time base (plan 3.3).
+            For a finished-but-short window this is the missing seconds.
             Clamped to >= 0; ignored for complete quarters.
     """
     if values is None:

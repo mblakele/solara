@@ -107,11 +107,11 @@ drift checks.
   the 2026-10-14 QH-boundary glitch (complete QH1 keeps the waiting-for-data period label
   and every card cell keeps the previous completed quarter's values) and the 2026-11-05
   stale-slice glitch (a finished 16:15 quarter is finalized from its measured sum into
-  QH2, never extrapolated into 16:30; a short 839-sample slice leaves QH2 empty and
-  injects 16:00 into QH3; a complete gap moves the last fetched quarter to QH3;
-  injection does not duplicate a finalized quarter; the fallback skips an empty QH2 and
-  Recent does not repeat the headline quarter; and the card shows `0` rather than `-0`
-  for a sub-Wh total)
+  QH2, never extrapolated into 16:30; a short 839-sample slice keeps a forecast in QH2
+  and injects 16:00 into QH3; a complete gap moves the last fetched quarter to QH3;
+  injection does not duplicate a finalized quarter; an incomplete QH2 stays out of the
+  decision path, so `_parse_metrics` reads QH1 only; Recent does not repeat the headline
+  quarter; and the card shows `0` rather than `-0` for a sub-Wh total)
 - **test_prune_orphaned_tesla_command.py**
   the 2026-10-08 orphaned 12A command (pruning the last set_amps clears last_commanded_amps)
 - **test_tesla_amp_state.py**
