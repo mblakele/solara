@@ -245,6 +245,9 @@ button.app-bar__link {
   display: flex;
   flex-direction: column;
   gap: var(--space-sm);
+  /* The headline sizes itself from the card width in portrait and from the
+     left cell in landscape (see the summary rule in the landscape query). */
+  container-type: inline-size;
 }
 
 /* Portrait is a single column. The wrappers flatten so Recent can sit below
@@ -288,16 +291,16 @@ button.app-bar__link {
   font-style: italic;
 }
 
-/* Small label on the same line as the forecast value ("forecast this
-   period"), sized relative to the large value and allowed to wrap. */
+/* Status label for the forecast period ("forecast this period", "waiting
+   for data"). It sits on its own line so it never competes with the number
+   and unit for horizontal space. */
 .forecast__period {
-  display: inline-block;
+  display: block;
   font-size: clamp(0.75rem, 2.5vw, 0.95rem);
   font-weight: 500;
   color: var(--color-text-muted);
-  margin-left: 0.5em;
+  margin-top: 0.25rem;
   overflow-wrap: anywhere;
-  vertical-align: baseline;
   max-width: 14em;
 }
 
@@ -307,12 +310,17 @@ button.app-bar__link {
 }
 
 .forecast__value {
+  /* Fallback for browsers without container queries. */
   font-size: clamp(3.6rem, 15vw, 5.4rem);
+  /* Size from the nearest container (card in portrait, left cell in
+     landscape) so four digits and the unit fit without splitting. */
+  font-size: clamp(2.4rem, 23cqw, 5.4rem);
   font-weight: 700;
   line-height: 1.1;
   letter-spacing: -0.02em;
   font-variant-numeric: tabular-nums;
-  overflow-wrap: anywhere;
+  /* Keep the digits whole. The period label sets its own wrapping. */
+  overflow-wrap: normal;
 }
 
 .forecast__value--gen {
@@ -335,6 +343,8 @@ button.app-bar__link {
   letter-spacing: 0;
   color: var(--color-text-muted);
   margin-left: 0.25em;
+  /* Never split "Wh" across lines. */
+  white-space: nowrap;
 }
 
 .forecast__placeholder {
@@ -989,6 +999,8 @@ button.app-bar__link {
     align-self: start;
     justify-content: flex-start;
     min-height: 0;
+    /* The headline queries this cell, not the whole card. */
+    container-type: inline-size;
   }
 
   .forecast__details {
