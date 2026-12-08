@@ -95,11 +95,44 @@
       <span class="forecast__placeholder">—</span><span class="forecast__period{{ ' forecast__period--warn' if period_warn else '' }}">{{ period_label }}</span>
       {% endif %}
     </div>
+
+    {# Recent stays in the fixed summary cell in landscape: three chips fit
+       the narrow column. In portrait it is ordered after the devices. #}
+    <div class="history" aria-label="Earlier quarter-hours">
+      <div class="demand__label">Recent</div>
+      {% set hist_target = load_management.get("target_wh") if load_management else none %}
+      {% set hist_hyst = diag.hysteresis_wh if diag else none %}
+      {# Per-quarter envelope: each pill is graded against the target that
+         was in effect during its own quarter, not the current one. The
+         payload map carries one entry per QH slot; without it the pills
+         fall back to the current target. #}
+      {% set hist_env = load_management.get("history_targets") if load_management else none %}
+      {# Recent lists the completed quarters below the headline. Skip the
+         headline slot so the fallback value is not shown twice. #}
+      {% set hist_keys = ["QH2", "QH3", "QH4"] %}
+      {% for qh_key in hist_keys %}
+      {% if qh_key != headline_key %}
+      {% set qh = vd.nbc.get(qh_key) %}
+      {% if qh is not none and qh is not false %}
+      {% set qh_env = hist_env.get(qh_key) if hist_env else none %}
+      {% set qh_target = qh_env.target_wh if qh_env else hist_target %}
+      {% set qh_hyst = qh_env.hysteresis_wh if qh_env else hist_hyst %}
+      {% set pill_class = "" %}
+      {% if qh_target is not none and qh_hyst is not none %}
+      {% if qh.raw_wh > qh_target + qh_hyst %}
+      {% set pill_class = " history__pill--load" %}
+      {% elif qh.raw_wh < qh_target - qh_hyst %}
+      {% set pill_class = " history__pill--gen" %}
+      {% endif %}
+      {% endif %}
+      <span class="history__pill{{ pill_class }}">{{ _fmt_wh(qh.raw_wh) }}</span>
+      {% endif %}
+      {% endif %}
+      {% endfor %}
+    </div>
     </div>
 
     <div class="forecast__details">
-    <div class="sparkline">{{ vd.per_second_data | default([]) | per_second_sparkline(bucket_secs=quantization_seconds | default(1)) | safe }}</div>
-
     {% set qh1_prediction_w = qh1.prediction_w if qh1 is not none else none %}
     {% set w = 60 * qh1_prediction_w if qh1_prediction_w is not none else none %}
     {# All three stat cells describe the same quarter as the headline. For a
@@ -125,6 +158,10 @@
         <dd>{% if w is none %}—{% else %}{{ "%.0f" % (60 * w) }}{% endif %}</dd>
       </div>
     </dl>
+
+    {# Sparkline sits below the stat tiles: the numbers lead the right pane
+       and the chart breaks up the lower half. #}
+    <div class="sparkline">{{ vd.per_second_data | default([]) | per_second_sparkline(bucket_secs=quantization_seconds | default(1)) | safe }}</div>
 
     {% if diag is not none and qh1 is not none and qh1.predicted_wh is not none %}
     {# Actionable surplus/deficit after the target is met: prefer the cycle
@@ -237,38 +274,6 @@
     </div>
     {% endif %}
 
-    <div class="history" aria-label="Earlier quarter-hours">
-      <div class="demand__label">Recent</div>
-      {% set hist_target = load_management.get("target_wh") if load_management else none %}
-      {% set hist_hyst = diag.hysteresis_wh if diag else none %}
-      {# Per-quarter envelope: each pill is graded against the target that
-         was in effect during its own quarter, not the current one. The
-         payload map carries one entry per QH slot; without it the pills
-         fall back to the current target. #}
-      {% set hist_env = load_management.get("history_targets") if load_management else none %}
-      {# Recent lists the completed quarters below the headline. Skip the
-         headline slot so the fallback value is not shown twice. #}
-      {% set hist_keys = ["QH2", "QH3", "QH4"] %}
-      {% for qh_key in hist_keys %}
-      {% if qh_key != headline_key %}
-      {% set qh = vd.nbc.get(qh_key) %}
-      {% if qh is not none and qh is not false %}
-      {% set qh_env = hist_env.get(qh_key) if hist_env else none %}
-      {% set qh_target = qh_env.target_wh if qh_env else hist_target %}
-      {% set qh_hyst = qh_env.hysteresis_wh if qh_env else hist_hyst %}
-      {% set pill_class = "" %}
-      {% if qh_target is not none and qh_hyst is not none %}
-      {% if qh.raw_wh > qh_target + qh_hyst %}
-      {% set pill_class = " history__pill--load" %}
-      {% elif qh.raw_wh < qh_target - qh_hyst %}
-      {% set pill_class = " history__pill--gen" %}
-      {% endif %}
-      {% endif %}
-      <span class="history__pill{{ pill_class }}">{{ _fmt_wh(qh.raw_wh) }}</span>
-      {% endif %}
-      {% endif %}
-      {% endfor %}
-    </div>
     {# Debug belongs to the scrolling details pane, not the page footer. The
        last card carries it so it sits at the bottom of the right-hand cell. #}
     {% if loop.index == last_nbc.index %}

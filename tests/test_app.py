@@ -309,13 +309,22 @@ class TestApp(unittest.TestCase):
                 load_management=None,
                 refresh_secs=None,
             )
-        details = html.index('<div class="forecast__details">')
+        summary = html.index('<div class="forecast__summary">')
         history = html.index('aria-label="Earlier quarter-hours"')
+        details = html.index('<div class="forecast__details">')
         debug = html.index("Metrics (debug)")
         article_end = html.index("</article>")
-        self.assertLess(details, history)
-        self.assertLess(history, debug)
+        # Recent lives in the fixed summary cell; the details pane follows it
+        # in DOM order and carries the debug block at its bottom.
+        self.assertLess(summary, history)
+        self.assertLess(history, details)
+        self.assertLess(details, debug)
         self.assertLess(debug, article_end)
+        # The stat tiles lead the details pane; the sparkline follows them.
+        stats = html.index('<dl class="details">')
+        sparkline = html.index('<div class="sparkline">')
+        self.assertLess(details, stats)
+        self.assertLess(stats, sparkline)
         self.assertNotIn(
             '<details class="debug-details container">', html
         )
@@ -3454,7 +3463,7 @@ class TestActiveDevicesPendingEffects(unittest.TestCase):
         self.assertIn(">tesla</li>", html)
 
     def test_section_sits_above_surplus_ideas(self):
-        """Ideas render above Devices, which render above Recent."""
+        """Ideas render above Devices; portrait keeps Recent below them."""
         html = self._render_with_effects(
             devices={
                 "water_heater": {"actual_state": True, "current_amps": None},
@@ -3465,7 +3474,13 @@ class TestActiveDevicesPendingEffects(unittest.TestCase):
             effects=[],
         )
         self.assertLess(html.index(">Ideas<"), html.index("Devices"))
-        self.assertLess(html.index("Devices"), html.index("Recent"))
+        # Recent is authored in the summary cell so landscape can pin it to
+        # the fixed left column. Portrait flattens the wrappers and uses flex
+        # order to place it below the devices again.
+        css = TestIndexMobileAndLive._static_text("style.css")
+        self.assertIn(".forecast .history {", css)
+        order_block = css.split(".forecast .history {", 1)[1].split("}", 1)[0]
+        self.assertIn("order: 1", order_block)
 
     def test_static_css_styles_device_state(self):
         """style.css styles the devices grid, two-per-line pills, and states."""

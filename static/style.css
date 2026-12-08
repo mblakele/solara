@@ -247,14 +247,20 @@ button.app-bar__link {
   gap: var(--space-sm);
 }
 
-/* The summary and details wrappers preserve the portrait order (headline
-   first, details below) and become the two panes in landscape. */
+/* Portrait is a single column. The wrappers flatten so Recent can sit below
+   the devices even though it is authored in the summary markup for the
+   landscape two-pane layout. */
 .forecast__summary,
 .forecast__details {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-sm);
-  min-width: 0;
+  display: contents;
+}
+
+.forecast .history {
+  order: 1;
+}
+
+.forecast .debug-details {
+  order: 2;
 }
 
 .forecast__header {
@@ -959,23 +965,30 @@ button.app-bar__link {
 
 /* ── Landscape two-pane layout ─────────────────────────────────────────── */
 /* Weather-app shape: the headline summary holds the left cell while the
-   supporting details scroll in a right-hand pane. The portrait DOM order is
-   unchanged, so the page still reads top-to-bottom on a phone held upright. */
+   supporting details scroll in a right-hand pane. Portrait flattens the
+   wrappers and restores the single-column order with flex `order`. */
 @media (orientation: landscape) and (min-width: 48rem) {
   .forecast {
     display: grid;
     grid-template-columns: minmax(15rem, 32%) minmax(0, 1fr);
-    align-items: stretch;
+    align-items: start;
     gap: var(--space-xl);
+  }
+
+  .forecast__summary,
+  .forecast__details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-sm);
+    min-width: 0;
   }
 
   .forecast__summary {
     position: sticky;
     top: var(--space-sm);
     align-self: start;
-    justify-content: center;
-    min-height: calc(100vh - 6rem);
-    min-height: calc(100dvh - 6rem);
+    justify-content: flex-start;
+    min-height: 0;
   }
 
   .forecast__details {
