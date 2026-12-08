@@ -31,31 +31,33 @@
 </head>
 <body>
 
-<header class="app-bar container">
-  <h1 class="app-bar__title">Solara</h1>
-  {% if freshness %}
-  {# Connection indicator: dot-only when live+fresh, text when troubled.
-     Tapping the dot reveals/hides the age text (wired in app.js via
-     data-show-text). State mirrors the hidden #data-freshness strip
-     via syncConnection(). #}
-  {% if freshness.live %}{% set cstate = freshness.status if freshness.status != 'fresh' else 'live' %}{% else %}{% set cstate = 'reload' %}{% endif %}
-  <button type="button" class="connection" id="connection" data-state="{{ cstate }}" aria-expanded="false" aria-label="{{ 'Live' if cstate == 'live' else 'Data age ' ~ freshness.age_secs ~ ' seconds' ~ ('' if freshness.live else ', next update in ' ~ freshness.next_update_secs ~ ' seconds') }}">
-    <span class="connection__dot" aria-hidden="true"></span>
-    <span class="connection__text" id="connection-text" aria-hidden="true">data age <b class="connection__age">{{ freshness.age_secs }}s</b>{% if not freshness.live %} · next ~<b class="connection__next">{{ freshness.next_update_secs }}s</b>{% endif %}</span>
-  </button>
-  {% endif %}
-  <div class="app-bar__spacer" aria-hidden="true"></div>
-  <details class="app-bar__menu">
-    <summary class="app-bar__menu-toggle" aria-label="Menu" title="Menu">
-      <span class="app-bar__menu-icon" aria-hidden="true"></span>
-    </summary>
-    <nav class="app-bar__menu-panel" aria-label="Reports">
-      <a class="app-bar__menu-link" href="api/v1/tou">Time of Use</a>
-      <div class="app-bar__auth" id="auth-state" hidden>
-        <a class="app-bar__menu-link" id="auth-link" href="oidc/signin">Sign in</a>
-      </div>
-    </nav>
-  </details>
+<header class="app-bar app-bar--dashboard container">
+  <div class="app-bar__inner">
+    <h1 class="app-bar__title">Solara</h1>
+    {% if freshness %}
+    {# Connection indicator: dot-only when live+fresh, text when troubled.
+       Tapping the dot reveals/hides the age text (wired in app.js via
+       data-show-text). State mirrors the hidden #data-freshness strip
+       via syncConnection(). #}
+    {% if freshness.live %}{% set cstate = freshness.status if freshness.status != 'fresh' else 'live' %}{% else %}{% set cstate = 'reload' %}{% endif %}
+    <button type="button" class="connection" id="connection" data-state="{{ cstate }}" aria-expanded="false" aria-label="{{ 'Live' if cstate == 'live' else 'Data age ' ~ freshness.age_secs ~ ' seconds' ~ ('' if freshness.live else ', next update in ' ~ freshness.next_update_secs ~ ' seconds') }}">
+      <span class="connection__dot" aria-hidden="true"></span>
+      <span class="connection__text" id="connection-text" aria-hidden="true">data age <b class="connection__age">{{ freshness.age_secs }}s</b>{% if not freshness.live %} · next ~<b class="connection__next">{{ freshness.next_update_secs }}s</b>{% endif %}</span>
+    </button>
+    {% endif %}
+    <div class="app-bar__spacer" aria-hidden="true"></div>
+    <details class="app-bar__menu">
+      <summary class="app-bar__menu-toggle" aria-label="Menu" title="Menu">
+        <span class="app-bar__menu-icon" aria-hidden="true"></span>
+      </summary>
+      <nav class="app-bar__menu-panel" aria-label="Reports">
+        <a class="app-bar__menu-link" href="api/v1/tou">Time of Use</a>
+        <div class="app-bar__auth" id="auth-state" hidden>
+          <a class="app-bar__menu-link" id="auth-link" href="oidc/signin">Sign in</a>
+        </div>
+      </nav>
+    </details>
+  </div>
 </header>
 
 <main id="metrics-section" class="metrics-wrap container">
