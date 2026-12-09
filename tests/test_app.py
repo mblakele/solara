@@ -657,7 +657,8 @@ class TestTouRequestBudget(unittest.TestCase):
 
         with mock_config(MOCK=False, VUE_USERNAME="test_user"):
             with patch("app._get_tou_model", side_effect=slow_tou), \
-                 patch("app._TOU_REQUEST_BUDGET_SECS", 0.1):
+                 patch("app._TOU_REQUEST_BUDGET_SECS", 0.1), \
+                 patch("app._TOU_HARD_TIMEOUT_MARGIN_SECS", 0.05):
                 started = time_module.monotonic()
                 resp = self.client.get(
                     "/api/v1/tou?start_date=2026-01-01&end_date=2026-01-02"
@@ -674,7 +675,8 @@ class TestTouRequestBudget(unittest.TestCase):
 
         with mock_config(MOCK=False, VUE_USERNAME="test_user"):
             with patch("app._get_tou_model", side_effect=slow_tou), \
-                 patch("app._TOU_REQUEST_BUDGET_SECS", 0.1):
+                 patch("app._TOU_REQUEST_BUDGET_SECS", 0.1), \
+                 patch("app._TOU_HARD_TIMEOUT_MARGIN_SECS", 0.05):
                 self.client.get(
                     "/api/v1/tou?start_date=2026-01-01&end_date=2026-01-02"
                 )

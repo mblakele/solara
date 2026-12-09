@@ -96,7 +96,7 @@ class TestSourceCounters:
         broadcaster.unsubscribe(queue)
 
     def test_fetch_timeout_is_counted(self):
-        cache = EnergyCache(ttl_seconds=60, fetch_timeout_secs=1)
+        cache = EnergyCache(ttl_seconds=60, fetch_timeout_secs=0.1)
 
         def slow_fetch():
             import time
