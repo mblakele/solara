@@ -7,12 +7,7 @@ Write all responses in Simplified Technical English (ASD-STE100 style).
 
 Invoke tools with structured function-calling JSON, not inline XML or Markdown.
 
-When the edit tool returns `Could not find oldString ... The closest lines in
-the file are`, copy those closest lines exactly (including whitespace) into the
-next oldString and try again.
-
-Do not attempt to use `/tmp/opencode`. Instead, create a project-specific
-subdirectory under `/tmp`.
+On an edit mismatch, copy the closest lines from the error verbatim.
 
 ## Workflow
 
@@ -24,10 +19,8 @@ subdirectory under `/tmp`.
 A plan, design, or specification is not a test. It never exempts you from
 step 1.
 
-**Layout exemption.** Presentation-only changes may skip the Red-Green cycle:
-template markup, `static/style.css`, and visual structure. Run the full gate
-after the change. Any change to behavior, logic, data shape, or API contract
-still needs a failing test first.
+**Layout exemption.** Presentation-only changes (templates, `static/style.css`)
+may skip Red-Green; run the full gate. All other changes need a failing test.
 
 Do not ask whether a bug pre-dates your change. Do not dig through git. Fix it.
 
@@ -45,36 +38,20 @@ Stop and ask the user when:
 
 ## Analyzing a log in `bugs/`
 
-When a task names a `.log` file under `bugs/` or `corpus/`,
-start with the scoring tool:
-
-```bash
-uv run python tools/forecast_log_scoring.py <file>.log
-```
-
-Lead your reply with its raw output. Then explain that output from the
-`nbc_set` lines. Do not compute anchors, errors, or the quarter's actual Wh by
-hand. Hand numbers explain the tool's numbers; they never replace them.
-
-Figures in `docs/MEASUREMENTS.md` are snapshots of the corpus at measurement
-time. The corpus is refreshed. Treat the numbers as history, not a baseline.
-
-Flags, report sections, and dated corpus figures for every tool:
-`docs/MEASUREMENTS.md`.
+When asked to investigate target Wh error in a `.log` file under `bugs/` or `corpus/`,
+start with `uv run python tools/forecast_log_scoring.py <file>.log`.
+Lead with its raw output, and explain it from the `nbc_set` lines.
+Do not replace the tool output with hand-computed anchors, errors, or actual Wh.
+Detail: `docs/MEASUREMENTS.md`.
 
 ## Planning
 
 Planning is read-only. Write the plan to `.opencode/plans/`. Do not write
 elsewhere or run anything that mutates the repository.
 
-Split a plan into subtasks of 32k-48k tokens. Split any subtask that touches
-more than 3 files or about 200 lines.
+Split a plan into subtasks of 32k-48k tokens; split any subtask over 3 files or ~200 lines.
 
-To implement a plan: read it, write the failing tests, make them pass, then
-refactor.
-
-A plan file left in a plans directory marks possible active work. Treat it as
-active unless told otherwise.
+Treat a plan file in a plans directory as possible active work unless told otherwise.
 
 ## Commands
 
@@ -87,26 +64,19 @@ uv run pytest                      # full suite, no coverage
 uv run pytest --cov=.              # opt-in coverage check
 ```
 
-| Purpose | Command |
-|---|---|
-| Single test | `uv run pytest tests/test_app.py::test_name` |
-| Dev server | `uv run python app.py` |
-| Production-like | `gunicorn --reload -c gunicorn.conf.py --bind 127.0.0.1:8000 wsgi:app` |
-
-The dev server reads credentials from `.env`.
+Single test: `uv run pytest tests/test_app.py::test_name`. Dev and production-like
+run commands: `docs/architecture.md` (Entry Points). The dev server reads
+credentials from `.env`.
 
 ## Code style
 
-- 4 spaces, no tabs. Maximum line length 100 characters.
-- Imports in three groups, one per line: standard library, third party, local.
-- `snake_case` modules and functions, `PascalCase` classes, `UPPER_CASE`
-  constants.
-- Type hints on every argument, return value, and instance attribute. Use
-  `from __future__ import annotations` and built-in generics.
-- Google-style docstrings on modules, classes, and public functions.
-- Pylint clean. Justify any suppression in a comment.
-- Catch specific exceptions. Never write a bare `except:`.
-- Use `with` for files and other resources.
+- Match surrounding style: 4 spaces, no tabs, 100-char lines; imports in groups,
+  one per line (stdlib/third-party/local); `snake_case` / `PascalCase` / `UPPER_CASE`.
+- Type hints on every argument, return, and attribute (`from __future__ import
+  annotations`, built-in generics). Google docstrings on modules, classes, and
+  public functions.
+- Pylint clean; justify suppressions. Catch specific exceptions only. Use `with`
+  for files and resources.
 - Wrap Emporia API calls. Handle `RequestException`, `Timeout`, and `APIError`.
 - On auth failure (HTTP 401/403), log and raise. Do not retry silently.
 - Emporia tokens expire. Refresh them before you retry a failed request.
@@ -120,9 +90,10 @@ The dev server reads credentials from `.env`.
 
 - Use `FakeClock`. Never patch `datetime.now`.
 - Use `pytest.mark.parametrize` for edge cases. Use `tmp_path` for files.
-- Never depend on `bugs/` or `corpus/`. Both are untracked, so a fresh clone
-  has no logs. Put the needed log data in the test as a checked-in fixture,
-  and guard any real-log check with `skipif`.
+- Never depend on `bugs/` or `corpus/`. Inline log data as a checked-in fixture;
+  `skipif`-guard real-log checks. Detail: `docs/TESTING.md`.
+- Patch each term of a timeout sum in a timeout test. Keep the test timeout
+  short. Run `--durations` before you add a real sleep.
 - Drive behavior tests with synthetic log text.
 - Guard tests against the local `.env` and `devices.json`. Read config lazily
   and set values with `monkeypatch.setenv`.
@@ -132,39 +103,22 @@ The dev server reads credentials from `.env`.
 
 ## Project overview
 
-Solara predicts hourly energy use and generation for a home with rooftop solar
-and net energy metering. It reads per-second smart-meter data from the Emporia
-VUE API through `pyemvue`, serves a Flask dashboard and a JSON endpoint, and
-controls smart plugs and Tesla charging to absorb excess solar.
-
-Key dependencies: `pyemvue`, `flask`, `pytz`, `isodate`, `requests`.
-
-Key settings:
-
-- `DEBUG` — enables debug logging and the diagnostics section.
-- `TIMEZONE` — device timezone (default `America/Los_Angeles`).
-- `LOAD_MANAGE_ENABLED` — `True`, `False`, or an `HH:MM-HH:MM` range.
-- `LOAD_TARGET_WH` — target Wh per quarter-hour (default `-50`).
-- Local files: `.env`, `devices.json`, and `.vue-keys.json` hold secrets.
-  Never commit them.
-
-All other load manager settings: `docs/LOADMANAGER.md`.
+Solara predicts hourly energy use/generation for a solar home, serves a Flask
+dashboard, and controls plugs/Tesla to absorb excess solar. Local secret files
+(`.env`, `devices.json`, `.vue-keys.json`) are never committed. Detail:
+`docs/architecture.md`, `docs/LOADMANAGER.md`.
 
 ## Invariants
 
 These are design decisions. Do not change them without the owner's approval.
 
-- **Contiguity axiom.** Per-second samples are contiguous at 1 s from
-  `data_start`. The upstream API is trusted to return complete windows. No
-  count-vs-span, interior-gap, or null-bucket check exists anywhere. Do not add
-  one without revisiting the axiom first.
-- **Turn-off is unguarded.** `_decide_turn_off` has no minimum-time floor and
-  no overshoot cap. Do not add either one. B1 found no sigma or churn signal
-  behind the overshoot — the pre-shed gap carries it — so no hedged margin
-  ships (`docs/MEASUREMENTS.md`).
-- **Defer deadline sizing.** `defer_lookahead_quanta` counts observation
-  windows, never seconds. Size any new decision rule from
-  `DecideContext.observability_secs`, not from a literal 30 s.
+- **Contiguity axiom.** Samples are contiguous at 1 s from `data_start`; the API
+  returns complete windows. Do not add a count-vs-span, interior-gap, or
+  null-bucket check without revisiting the axiom.
+- **Turn-off is unguarded.** `_decide_turn_off` has no minimum-time floor or
+  overshoot cap; do not add either. No hedged margin ships (`docs/MEASUREMENTS.md`).
+- **Defer deadline sizing.** `defer_lookahead_quanta` counts windows, not seconds.
+  Size new rules from `DecideContext.observability_secs`, not a literal 30 s.
 - **Churn EWMA is removed.** Do not reintroduce it.
 
 ## Maintenance
@@ -173,14 +127,8 @@ When you add, delete, or rename a file, update the module map below in the
 same change. `tests/test_agents_md.py` fails when the map drifts, when this
 file passes 250 lines, or when a line passes 100 characters.
 
-Put new reference text in `docs/`, not here:
-
-- `docs/architecture.md` — module internals, data flow, state ownership.
-- `docs/AUTH.md` — OIDC signin/signout, read/write gate, allowlist, deployment.
-- `docs/LOADMANAGER.md` — load manager settings, decision rules, Tesla setup.
-- `docs/MEASUREMENTS.md` — dated measurements and shipped verdicts.
-- `docs/TESTING.md` — what each test file pins.
-- `docs/SSE_STREAMING.md` — dashboard streaming and the event stream.
+Put new reference text in `docs/`, not here: `architecture.md`, `AUTH.md`,
+`LOADMANAGER.md`, `MEASUREMENTS.md`, `TESTING.md`, `SSE_STREAMING.md`.
 
 ## Module map
 

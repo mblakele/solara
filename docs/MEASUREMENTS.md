@@ -18,6 +18,10 @@ writes nothing back. Linted and type-checked (`uv run pylint *.py tools/*.py`,
 mypy `files` includes `tools/*.py`), but not shipped in the gunicorn/Flask
 runtime path.
 
+When a task names a `.log` file under `bugs/` or `corpus/`, explain the tool
+output from its `nbc_set` lines. Hand-computed anchors, errors, and actual Wh
+may explain the tool output. They never replace it.
+
 ## `tools/forecast_log_scoring.py`
 
 FIRST STEP for any task that names a `bugs/*.log` file — run it and lead with its output (see

@@ -10,6 +10,13 @@ External services on the left (Emporia VUE, Tesla, Telegram) feed data in;
 the app's core modules in the middle process it; clients on the right consume
 it.
 
+Solara predicts hourly energy use and generation for a home with rooftop
+solar and net energy metering. It reads per-second smart-meter data from the
+Emporia VUE API through `pyemvue`, serves a Flask dashboard and a JSON
+endpoint, and controls smart plugs and Tesla charging to absorb excess
+solar. Key dependencies: `pyemvue`, `flask`, `pytz`, `isodate`, `requests`.
+Key settings are in `docs/LOADMANAGER.md`.
+
 ```mermaid
 flowchart LR
     subgraph External["External Services"]
@@ -245,6 +252,10 @@ flowchart TD
     LMTHREAD --> LOOP2["_load_management_loop()<br/>_stop_event.wait(sleep_hint)"]
     APP --> SHUT["cooperative shutdown<br/>request_shutdown() +<br/>install_shutdown_signal_hooks()<br/>gunicorn.conf.py hooks<br/>(post_worker_init / worker_int / worker_exit)"]
 ```
+
+Run locally with `uv run python app.py` (dev server; reads credentials from
+`.env`). Production-like run:
+`gunicorn --reload -c gunicorn.conf.py --bind 127.0.0.1:8000 wsgi:app`.
 
 Single-controller guard (architecture-v2 Phase B0.1): the first live claimant
 to run `start_background_services()` acquires the cross-process controller
