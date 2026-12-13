@@ -314,6 +314,9 @@ button.app-bar__link {
   margin-top: 0.25rem;
   overflow-wrap: anywhere;
   max-width: 14em;
+  /* Reset the inherited zero-sign reservation (see
+     .forecast__value--zero): this label starts at the left edge. */
+  text-indent: 0;
 }
 
 /* Abnormal forecast-period labels (the "⚠ " prefix): red text. */
@@ -344,9 +347,11 @@ button.app-bar__link {
 }
 
 /* Zero has no leading sign. Reserve the sign's width so the digit lines up
-   with signed values such as +1 and -1. */
+   with signed values such as +1 and -1. text-indent indents only the first
+   line (the digit and unit); padding-left would also indent the block
+   period label below it. */
 .forecast__value--zero {
-  padding-left: 0.55em;
+  text-indent: 0.55em;
 }
 
 .forecast__unit {
