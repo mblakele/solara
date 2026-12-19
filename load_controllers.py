@@ -28,7 +28,11 @@ from unittest.mock import MagicMock
 import aiohttp
 from aiohomekit.controller.abstract import AbstractPairing
 
-from constants import TESLA_HARD_MAX_AMPS, TESLA_TOKEN_REFRESH_INTERVAL_SECS
+from constants import (
+    TESLA_AT_HOME_TTL_SECS,
+    TESLA_HARD_MAX_AMPS,
+    TESLA_TOKEN_REFRESH_INTERVAL_SECS,
+)
 
 import config as _cfg_mod
 from config import Config
@@ -327,6 +331,8 @@ class RealTeslaController(AbstractTeslaController):
         """True when the last command failed with VehicleOffline."""
         self._last_resolved_at_home: bool | None = None
         """Last location-resolved at_home (None = never resolved)."""
+        self._last_resolved_at_home_at: float | None = None
+        """Monotonic time of the last location-resolved at_home."""
         self._vehicle_command_proxy_url: str | None = None
         """Provisioning-only vehicle-command proxy URL (None = no proxy)."""
         self._vehicle_command_proxy_ca_file: Path | None = None
@@ -343,6 +349,30 @@ class RealTeslaController(AbstractTeslaController):
         self._session: aiohttp.ClientSession | None = None
         self._api: Any | None = None  # TeslaFleetOAuth instance
         self.last_error: str | None = None
+
+    def _remember_resolved_at_home(self, at_home: bool) -> bool:
+        """Store a location-resolved at_home value with its observation time."""
+        self._last_resolved_at_home = at_home
+        self._last_resolved_at_home_at = _time.monotonic()
+        return at_home
+
+    def _cached_resolved_at_home(self) -> bool | None:
+        """Return the cached at_home value when it is still within its TTL."""
+        if self._last_resolved_at_home is None:
+            return None
+        observed_at = self._last_resolved_at_home_at
+        if observed_at is None:
+            return self._last_resolved_at_home
+        age = _time.monotonic() - observed_at
+        if age > TESLA_AT_HOME_TTL_SECS:
+            logger.debug(
+                "Tesla REST at_home cache expired: age=%.0fs ttl=%ds",
+                age, TESLA_AT_HOME_TTL_SECS,
+            )
+            self._last_resolved_at_home = None
+            self._last_resolved_at_home_at = None
+            return None
+        return self._last_resolved_at_home
 
     async def _get_session(
         self, ssl_context: ssl.SSLContext | bool = True
@@ -943,6 +973,7 @@ class RealTeslaController(AbstractTeslaController):
                     "(home_lat=%s, home_lon=%s)",
                     self.config.home_lat, self.config.home_lon,
                 )
+                resolved_at_home: bool | None = None
                 try:
                     loc_data = await self._fetch_vehicle_data(endpoints=["location_data"])
                     loc = (
@@ -957,24 +988,24 @@ class RealTeslaController(AbstractTeslaController):
                                 float(drv_lat), float(drv_lon),
                                 float(self.config.home_lat), float(self.config.home_lon),
                             )
-                            at_home = dist_m <= self.config.home_radius_m
-                            self._last_resolved_at_home = at_home
-                        elif self._last_resolved_at_home is not None:
-                            # No coordinates in a successful response: not proof
-                            # the car moved — preserve the last resolved value.
-                            at_home = self._last_resolved_at_home
-                    elif self._last_resolved_at_home is not None:
-                        # Missing drive_state: same reasoning, preserve.
-                        at_home = self._last_resolved_at_home
+                            resolved_at_home = dist_m <= self.config.home_radius_m
                 except BaseException as e:
                     if isinstance(e, (KeyboardInterrupt, SystemExit)):
                         raise
                     # Location-fetch failure (timeouts, 408 offline, ...) is not
                     # proof the car drove away (bugs/2026-10-08-tesla-ghost.log):
-                    # preserve the last resolved value instead of latching False.
+                    # preserve within TTL instead of latching False, but expire
+                    # so a car that left with a silent location feed is not
+                    # treated as at home forever.
                     logger.warning("_init_from_rest: tesla API location_data fetch failed: %s", e)
-                    if self._last_resolved_at_home is not None:
-                        at_home = self._last_resolved_at_home
+                if resolved_at_home is not None:
+                    at_home = self._remember_resolved_at_home(resolved_at_home)
+                else:
+                    # Missing coords, missing drive_state, or fetch failure:
+                    # preserve the last resolved value while it is within TTL.
+                    cached_at_home = self._cached_resolved_at_home()
+                    if cached_at_home is not None:
+                        at_home = cached_at_home
             else:
                 logger.debug(
                     "_init_from_rest: skipping location_data fetch "

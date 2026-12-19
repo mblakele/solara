@@ -235,3 +235,38 @@ async def test_init_from_rest_location_failure_preserves_prior_at_home(
         mock_fetch.side_effect = [mock_charge, TimeoutError("location read timed out")]
         second = await ctrl._init_from_rest()
     assert second is not None and second.at_home is True
+
+
+@pytest.mark.asyncio
+async def test_init_from_rest_location_failure_expires_stale_at_home(
+    tesla_config,
+):
+    """Location-fetch failure must not preserve at_home beyond the TTL."""
+    from unittest.mock import patch
+
+    from constants import TESLA_AT_HOME_TTL_SECS
+    from load_controllers import RealTeslaController
+
+    ctrl = RealTeslaController(tesla_config)
+    mock_charge = {
+        "charge_state": {"charging_state": "Charging", "charge_amps": 8}
+    }
+    mock_location = {
+        "drive_state": {"latitude": 37.0, "longitude": -122.0}
+    }
+    with patch("load_controllers._time.monotonic", return_value=1000.0):
+        with patch.object(ctrl, "_fetch_vehicle_data") as mock_fetch:
+            mock_fetch.side_effect = [mock_charge, mock_location]
+            first = await ctrl._init_from_rest()
+    assert first is not None and first.at_home is True
+
+    with patch(
+        "load_controllers._time.monotonic",
+        return_value=1000.0 + TESLA_AT_HOME_TTL_SECS + 1,
+    ):
+        with patch.object(ctrl, "_fetch_vehicle_data") as mock_fetch:
+            mock_fetch.side_effect = [
+                mock_charge, TimeoutError("location read timed out"),
+            ]
+            second = await ctrl._init_from_rest()
+    assert second is not None and second.at_home is False

@@ -221,6 +221,29 @@ class TestNotificationEvent:
         msg = sample_event.format_message()
         assert "1200-Wh" in msg
 
+    @pytest.mark.parametrize(
+        ("predicted_wh", "expected", "forbidden"),
+        [
+            (-5.7, "-6-Wh", "-5-Wh"),
+            (-0.4, "0-Wh", "-0-Wh"),
+            (1200.6, "1201-Wh", "1200-Wh"),
+        ],
+    )
+    def test_format_message_rounds_predicted_wh(
+        self, predicted_wh, expected, forbidden,
+    ):
+        """format_message rounds predicted Wh instead of truncating it."""
+        event = NotificationEvent(
+            event_type=EVENT_TYPE_SURPLUS,
+            timestamp=datetime(2025, 6, 15, 14, 30, 0, tzinfo=timezone.utc),
+            description="Test",
+            predicted_wh=predicted_wh,
+            target_wh=-500.0,
+        )
+        msg = event.format_message()
+        assert expected in msg
+        assert forbidden not in msg
+
     def test_default_actions_is_empty_list(self):
         """Actions defaults to empty list."""
         event = NotificationEvent(

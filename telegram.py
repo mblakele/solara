@@ -99,8 +99,13 @@ class NotificationEvent:
                     action_lines.append(line)
             action_list = "\n".join(action_lines)
 
+        if abs(self.predicted_wh) < 0.5:
+            predicted_wh_text = "0"
+        else:
+            predicted_wh_text = f"{self.predicted_wh:.0f}"
         return (
-            f"☀️ {self.description} {int(self.predicted_wh)}-Wh at {self.timestamp.strftime('%H:%M:%S')}\n"
+            f"☀️ {self.description} {predicted_wh_text}-Wh at "
+            f"{self.timestamp.strftime('%H:%M:%S')}\n"
             f"{action_list if self.actions else 'ℹ️ No actions'}"
         )
 

@@ -53,6 +53,14 @@ defines a cadence: no load management (no cycle-driven fetch) and no
 detected quantization window. Mirrors the 2-minute fallback reload timer
 in ``static/app.js``."""
 
+NOTIFICATION_PREDICTION_TTL_SECS: int = 300
+"""Maximum age (seconds) of a cached prediction used in out-of-cycle alerts.
+
+The background plug poller has no fresh prediction of its own, so it reuses
+the latest adjusted prediction from a completed cycle. That value is valid
+only while it is recent and inside the current quarter-hour; otherwise the
+alert falls back to the target instead of repeating an old headline."""
+
 DATA_STALE_ALERT_THRESHOLD_SECS: int = 300
 """Wall-clock age (seconds) of the most recent meter sample before the load
 manager queues a meter-staleness Telegram alert. Covers the boot-empty case
@@ -242,6 +250,15 @@ are spaced at least this far apart; between polls the last confirmed
 answer is sustained while amps stay positive, and amps dropping to zero
 clears it immediately. Five minutes bounds detection delay for a newly
 started external session against poll cost during long ghost periods."""
+
+TESLA_AT_HOME_TTL_SECS: int = 300
+"""Maximum age (seconds) of a cached at_home value.
+
+Location telemetry publishes on a slower interval (default 120 s) than
+charge state (15 s), so a missing Location snapshot must not flip at_home
+to False for a single cycle. This TTL is long enough to bridge several
+location intervals and short enough that a car which leaves home with a
+lost or silent location feed stops being treated as at home."""
 
 TESLA_HOME_RADIUS_M_DEFAULT: float = 500.0
 """Default radius in metres around home used for at-home detection."""

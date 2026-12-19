@@ -34,8 +34,10 @@ from constants import (
     DEFAULT_PREDICTION_WINDOW_SECS,
     DEFAULT_SLEEP_HINT_SECS,
     MIN_SAMPLES_FOR_PREDICTION,
+    NOTIFICATION_PREDICTION_TTL_SECS,
     PIPELINE_STALL_ALERT_THRESHOLD_SECS,
     STALE_DATA_THRESHOLD_SECS,
+    TESLA_AT_HOME_TTL_SECS,
 )
 
 from config_loader import (
@@ -414,13 +416,17 @@ class LoadManager:
         # trusted rate (or None) is kept for early-exit result payloads.
         self.gap_trend = GapTrendTracker()
         self._last_gap_trend_wh_per_s: float | None = None
-        # Most recent predicted Wh from a completed async phase. Out-of-cycle
-        # alerts (plug-poll external flips) reuse it as the message headline.
+        # Most recent adjusted prediction from a completed cycle (compute-gap
+        # or corrected async phase). Out-of-cycle alerts (plug-poll external
+        # flips) reuse it as the message headline.
         self._last_adjusted_wh: float | None = None
+        self._last_adjusted_wh_at: datetime | None = None
         # Tracks the last known at_home value from Location telemetry snapshots.
-        # Preserved when Location is absent so the requires_home_check gate in
-        # GapMinder doesn't incorrectly block Tesla decisions.
+        # Preserved for a bounded TTL when Location is absent so the
+        # requires_home_check gate in GapMinder doesn't block Tesla decisions
+        # on a brief telemetry gap, but expires if location stops arriving.
         self._last_tesla_at_home: bool | None = None
+        self._last_tesla_at_home_at: datetime | None = self._clock.now()
         # Last successful plug-controller poll (any path). Gates the
         # pre-gate dashboard poll so 5s waiting cycles do not hit the
         # plug API every cycle; the Stage 5 decision sync is ungated.
@@ -862,6 +868,8 @@ class LoadManager:
         gap_wh = self.target_wh - adjusted_wh
         ctx.adjusted_wh = adjusted_wh
         ctx.gap_wh = gap_wh
+        self._last_adjusted_wh = adjusted_wh
+        self._last_adjusted_wh_at = now_postfetch
         # Feed the trend tracker on the pending-effect-corrected gap so the
         # slope never chases our own actions. Keyed on data_point_at: stale
         # or repeated fetches are ignored inside the tracker, which also
@@ -1130,6 +1138,30 @@ class LoadManager:
         ctx.adjusted_wh = res.adjusted_wh
         ctx.sentinel_on = res.sentinel_on
 
+    def _remember_tesla_at_home(
+        self, at_home: bool, now: datetime,
+    ) -> bool:
+        """Store a location-resolved at_home value with its observation time."""
+        self._last_tesla_at_home = at_home
+        self._last_tesla_at_home_at = now
+        return at_home
+
+    def _cached_tesla_at_home(self, now: datetime) -> bool | None:
+        """Return the cached at_home value when it is still within its TTL."""
+        if self._last_tesla_at_home is None:
+            return None
+        observed_at = self._last_tesla_at_home_at
+        if observed_at is None:
+            return self._last_tesla_at_home
+        age = (now - observed_at).total_seconds()
+        if age > TESLA_AT_HOME_TTL_SECS:
+            logger.debug(
+                "Tesla at_home cache expired: age=%.0fs ttl=%ds",
+                age, TESLA_AT_HOME_TTL_SECS,
+            )
+            return None
+        return self._last_tesla_at_home
+
     def _refresh_tesla_display_from_telemetry(self) -> None:
         """Sync the dashboard Tesla entry from live telemetry only.
 
@@ -1152,33 +1184,32 @@ class LoadManager:
         """
         if self.tesla_ctrl is None or not has_telemetry():
             return
+        now = self._clock.now()
         snapshot = get_telemetry_snapshot()
         state = tesla_state_from_snapshot(snapshot)
         if state is not None:
             if not state.is_charging:
-                self.tesla_arbitration.note_corroborated_idle(
-                    now=self._clock.now(),
-                )
+                self.tesla_arbitration.note_corroborated_idle(now=now)
             if "Location" in snapshot:
-                self._last_tesla_at_home = state.at_home
-            elif self._last_tesla_at_home is not None:
+                self._remember_tesla_at_home(state.at_home, now)
+            else:
+                cached_at_home = self._cached_tesla_at_home(now)
+                if cached_at_home is None:
+                    return
                 if not state.at_home:
                     state = TeslaState(
                         is_charging=state.is_charging,
                         current_amps=state.current_amps,
                         plugged_in=state.plugged_in,
-                        at_home=self._last_tesla_at_home,
+                        at_home=cached_at_home,
                     )
-            else:
-                return
             self.state.sync_tesla_device_state(state)
             return
-        echo = self._commanded_charge_echo(snapshot)
+        echo = self._commanded_charge_echo(snapshot, now=now)
         if echo is not None:
             self.state.sync_tesla_device_state(echo)
             return
         reported = parse_charge_amps(snapshot.get("ChargeAmps"))
-        now = self._clock.now()
         self.tesla_arbitration.observe_amps(reported, now=now)
         if reported is not None and reported > 0:
             sustained = self._arbitration_sustain(snapshot, reported, now)
@@ -1186,12 +1217,21 @@ class LoadManager:
                 self.state.sync_tesla_device_state(sustained)
                 return
         if "Location" in snapshot:
-            at_home = _compute_at_home_from_location(snapshot)
-            self._last_tesla_at_home = at_home
-        elif self._last_tesla_at_home is not None:
-            at_home = self._last_tesla_at_home
+            at_home = self._remember_tesla_at_home(
+                _compute_at_home_from_location(snapshot), now,
+            )
         else:
-            return
+            cached_at_home = self._cached_tesla_at_home(now)
+            if cached_at_home is not None:
+                at_home = cached_at_home
+            elif self._last_tesla_at_home is not None:
+                # Expired cache: show the conservative value, not the old one.
+                self.state.sync_tesla_device_state(
+                    _not_charging_state(at_home=False)
+                )
+                return
+            else:
+                return
         self.state.sync_tesla_device_state(_not_charging_state(at_home=at_home))
 
     def _sync_plugs_for_dashboard(self, ctx: CycleContext) -> None:
@@ -1255,7 +1295,7 @@ class LoadManager:
         )
 
     def _commanded_charge_echo(
-        self, snapshot: dict[str, Any],
+        self, snapshot: dict[str, Any], now: datetime | None = None,
     ) -> TeslaState | None:
         """Confirm charging from live amps echoing our active command.
 
@@ -1275,6 +1315,8 @@ class LoadManager:
 
         Args:
             snapshot: Telemetry snapshot dict.
+            now: Current wall-clock time for the at_home TTL check. Falls
+                back to the injected clock when None.
 
         Returns:
             Charging ``TeslaState`` at the reported amps (``at_home``
@@ -1287,13 +1329,16 @@ class LoadManager:
         reported = parse_charge_amps(snapshot.get("ChargeAmps"))
         if reported is None or reported <= 0:
             return None
+        effective_now = now if now is not None else self._clock.now()
         if "Location" in snapshot:
-            at_home = _compute_at_home_from_location(snapshot)
-            self._last_tesla_at_home = at_home
-        elif self._last_tesla_at_home is not None:
-            at_home = self._last_tesla_at_home
+            at_home = self._remember_tesla_at_home(
+                _compute_at_home_from_location(snapshot), effective_now,
+            )
         else:
-            return None
+            cached_at_home = self._cached_tesla_at_home(effective_now)
+            if cached_at_home is None:
+                return None
+            at_home = cached_at_home
         return TeslaState(
             is_charging=True,
             current_amps=reported,
@@ -1322,12 +1367,14 @@ class LoadManager:
         if not self.tesla_arbitration.sustains(now):
             return None
         if "Location" in snapshot:
-            at_home = _compute_at_home_from_location(snapshot)
-            self._last_tesla_at_home = at_home
-        elif self._last_tesla_at_home is not None:
-            at_home = self._last_tesla_at_home
+            at_home = self._remember_tesla_at_home(
+                _compute_at_home_from_location(snapshot), now,
+            )
         else:
-            return None
+            cached_at_home = self._cached_tesla_at_home(now)
+            if cached_at_home is None:
+                return None
+            at_home = cached_at_home
         return TeslaState(
             is_charging=True,
             current_amps=reported_amps,
@@ -1391,7 +1438,7 @@ class LoadManager:
             self.tesla_arbitration.record_answer(
                 effective_now, charging=True,
             )
-            self._last_tesla_at_home = rest_state.at_home
+            self._remember_tesla_at_home(rest_state.at_home, effective_now)
             return rest_state
         if rest_state is not None:
             # Definitive idle answer: latch the cooldown so ghost periods
@@ -2029,18 +2076,22 @@ class LoadManager:
                         now=effective_now,
                     )
                 # Track at_home from Location snapshots; preserve the last
-                # known at_home when Location is absent so the
-                # requires_home_check gate doesn't block Tesla decisions.
+                # known at_home for a bounded TTL when Location is absent so
+                # the requires_home_check gate doesn't block Tesla decisions
+                # on a brief telemetry gap, but does not trust it forever.
                 if "Location" in telemetry_snapshot:
-                    self._last_tesla_at_home = telemetry_state.at_home
+                    self._remember_tesla_at_home(
+                        telemetry_state.at_home, effective_now,
+                    )
                     return telemetry_state, None, None
-                if self._last_tesla_at_home is not None:
+                cached_at_home = self._cached_tesla_at_home(effective_now)
+                if cached_at_home is not None:
                     if not telemetry_state.at_home:
                         telemetry_state = TeslaState(
                             is_charging=telemetry_state.is_charging,
                             current_amps=telemetry_state.current_amps,
                             plugged_in=telemetry_state.plugged_in,
-                            at_home=self._last_tesla_at_home,
+                            at_home=cached_at_home,
                         )
                     return telemetry_state, None, None
                 # _last_tesla_at_home is None (never seeded) and Location is
@@ -2058,7 +2109,9 @@ class LoadManager:
                 # charging state. Before declaring idle, check the command
                 # echo: positive amps under an active command are the car
                 # answering us (bugs/2026-09-11-tesla-ghost-c.log).
-                echo = self._commanded_charge_echo(telemetry_snapshot)
+                echo = self._commanded_charge_echo(
+                    telemetry_snapshot, now=effective_now,
+                )
                 if echo is not None:
                     return echo, None, None
                 # No echo: arbitrate positive amps via REST (an external
@@ -2076,15 +2129,23 @@ class LoadManager:
                 # controller's cached `_init_state` as authoritative — it may
                 # hold a ghost "charging @ N A" from an earlier session
                 # (bugs/2026-08-31-ghost-tesla-amps.log).
-                # Represent reality as idle/disconnected, preserving at_home.
+                # Represent reality as idle/disconnected, preserving at_home
+                # only while the cached location value is within its TTL.
                 if "Location" in telemetry_snapshot:
-                    at_home = _compute_at_home_from_location(telemetry_snapshot)
-                    self._last_tesla_at_home = at_home
+                    at_home = self._remember_tesla_at_home(
+                        _compute_at_home_from_location(telemetry_snapshot),
+                        effective_now,
+                    )
                     return _not_charging_state(at_home=at_home), None, None
-                if self._last_tesla_at_home is not None:
+                cached_at_home = self._cached_tesla_at_home(effective_now)
+                if cached_at_home is not None:
                     return _not_charging_state(
-                        at_home=self._last_tesla_at_home,
+                        at_home=cached_at_home,
                     ), None, None
+                if self._last_tesla_at_home is not None:
+                    # The cached location expired. Report the vehicle idle
+                    # and not at home; an idle car needs no REST seeding.
+                    return _not_charging_state(at_home=False), None, None
                 # Location and at_home are unseeded — fall through to the REST
                 # fallback below to seed _last_tesla_at_home. The REST merge
                 # (below) folds ``rest_state.at_home`` into the not-charging
@@ -2120,7 +2181,9 @@ class LoadManager:
         # that when telemetry later arrives without Location, the preservation
         # logic can keep at_home=True rather than flipping to False.
         if rest_state is not None:
-            self._last_tesla_at_home = rest_state.at_home
+            self._remember_tesla_at_home(
+                rest_state.at_home, effective_now,
+            )
             # Merge REST at_home into telemetry state — telemetry has fresher
             # ChargeAmps from MQTT, REST has accurate location data.
             if telemetry_state is not None and "Location" not in (
@@ -2474,12 +2537,21 @@ class LoadManager:
         """Return the predicted Wh headline for out-of-cycle alerts.
 
         The plug poller has no fresh gap of its own. It reuses the most
-        recent async-phase prediction so the alert headline stays
-        meaningful; before the first cycle it falls back to the target.
+        recent cycle prediction only while that value is inside the current
+        quarter-hour and no older than ``NOTIFICATION_PREDICTION_TTL_SECS``.
+        Otherwise it falls back to the target instead of repeating a stale
+        headline.
         """
-        if self._last_adjusted_wh is not None:
+        now = self._clock.now()
+        if (
+            self._last_adjusted_wh is not None
+            and self._last_adjusted_wh_at is not None
+            and floor_to_qh(self._last_adjusted_wh_at) == floor_to_qh(now)
+            and (now - self._last_adjusted_wh_at).total_seconds()
+            <= NOTIFICATION_PREDICTION_TTL_SECS
+        ):
             return self._last_adjusted_wh
-        return self.target_wh
+        return float(self.target_wh)
 
     def _queue_auth_error_notification(
         self,
@@ -3115,6 +3187,7 @@ class LoadManager:
         # Hysteresis guard uses corrected gap so in-flight Tesla draw is counted.
         if abs(corrected_gap_wh) <= self.engine.HYSTERESIS_WH:
             self._last_adjusted_wh = corrected_adjusted_wh
+            self._last_adjusted_wh_at = now
             return AsyncPhaseResult(
                 tesla_state=tesla_state,
                 tesla_error=tesla_error,
@@ -3153,6 +3226,7 @@ class LoadManager:
             await self.tesla_ctrl.maybe_refresh_token()
 
         self._last_adjusted_wh = corrected_adjusted_wh
+        self._last_adjusted_wh_at = now
         return AsyncPhaseResult(
             tesla_state=tesla_state,
             tesla_error=tesla_error,

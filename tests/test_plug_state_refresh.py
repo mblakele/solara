@@ -197,6 +197,92 @@ def test_poll_pass_alerts_on_external_flip() -> None:
     assert "🟢 heater" in event.format_message()
 
 
+def test_poll_pass_uses_latest_cycle_prediction() -> None:
+    """An out-of-cycle alert uses the latest computed prediction, not a stale one.
+
+    The poller runs between load-management cycles. Its headline must track
+    the most recent cycle's adjusted prediction even when that cycle exited
+    early (for example sentinel_on), rather than reusing an old value.
+    """
+    now = datetime(2026, 9, 5, 19, 0, 10, tzinfo=timezone.utc)
+    mgr, plug_ctrl = _make_alert_mgr(now)
+    mgr._last_adjusted_wh = -5.7  # stale headline from an earlier cycle
+    data_point = now - timedelta(seconds=10)
+    ctx = CycleContext(now=now)
+    ctx.data_point_at = data_point
+    ctx.now_postfetch = now
+    ctx.predicted_wh = 1757.8
+    ctx.seconds_remaining = 814
+    mgr._stage_compute_gap(ctx)
+
+    plug_ctrl._state["heater"] = True  # type: ignore[attr-defined]
+    mgr.state.devices["heater"] = DeviceState(
+        name="heater", desired_state=False, actual_state=False, last_toggle=None,
+    )
+    mgr._poll_plug_states_once()
+
+    sender = mgr.telegram_sender
+    assert sender is not None
+    event = sender.send_notification_sync.call_args.args[0]  # type: ignore[attr-defined]
+    assert "1758-Wh" in event.format_message()
+    assert "-5-Wh" not in event.format_message()
+
+
+def test_poll_pass_discards_previous_qh_prediction() -> None:
+    """An out-of-cycle alert must not reuse a prediction from an earlier QH."""
+    now = datetime(2026, 9, 5, 19, 0, 10, tzinfo=timezone.utc)
+    mgr, plug_ctrl = _make_alert_mgr(now)
+    earlier = datetime(2026, 9, 5, 18, 50, 10, tzinfo=timezone.utc)
+    mgr._clock = FakeClock(earlier)
+    ctx = CycleContext(now=earlier)
+    ctx.data_point_at = earlier - timedelta(seconds=10)
+    ctx.now_postfetch = earlier
+    ctx.predicted_wh = -5.7
+    ctx.seconds_remaining = 400
+    mgr._stage_compute_gap(ctx)
+
+    mgr._clock = FakeClock(now)
+    plug_ctrl._state["heater"] = True  # type: ignore[attr-defined]
+    mgr.state.devices["heater"] = DeviceState(
+        name="heater", desired_state=False, actual_state=False, last_toggle=None,
+    )
+    mgr._poll_plug_states_once()
+
+    sender = mgr.telegram_sender
+    assert sender is not None
+    event = sender.send_notification_sync.call_args.args[0]  # type: ignore[attr-defined]
+    message = event.format_message()
+    assert "-5-Wh" not in message
+    assert "-500-Wh" in message
+
+
+def test_poll_pass_discards_aged_same_qh_prediction() -> None:
+    """An old cached prediction within the same QH must not be reused."""
+    now = datetime(2026, 9, 5, 19, 0, 10, tzinfo=timezone.utc)
+    mgr, plug_ctrl = _make_alert_mgr(now)
+    ctx = CycleContext(now=now)
+    ctx.data_point_at = now - timedelta(seconds=10)
+    ctx.now_postfetch = now
+    ctx.predicted_wh = 1757.8
+    ctx.seconds_remaining = 814
+    mgr._stage_compute_gap(ctx)
+
+    later = now + timedelta(minutes=6)
+    mgr._clock = FakeClock(later)
+    plug_ctrl._state["heater"] = True  # type: ignore[attr-defined]
+    mgr.state.devices["heater"] = DeviceState(
+        name="heater", desired_state=False, actual_state=False, last_toggle=None,
+    )
+    mgr._poll_plug_states_once()
+
+    sender = mgr.telegram_sender
+    assert sender is not None
+    event = sender.send_notification_sync.call_args.args[0]  # type: ignore[attr-defined]
+    message = event.format_message()
+    assert "1757-Wh" not in message
+    assert "-500-Wh" in message
+
+
 def test_poll_pass_does_not_alert_without_external_flip() -> None:
     """A steady-state poll pass sends nothing."""
     now = datetime(2026, 9, 5, 19, 0, 10, tzinfo=timezone.utc)

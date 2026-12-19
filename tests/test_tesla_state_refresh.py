@@ -273,3 +273,55 @@ class TestFetchTeslaStateAsync:
         )
         # And _last_tesla_at_home must be updated to reflect the new value
         assert mgr._last_tesla_at_home is False  # noqa: SLF001
+
+    def test_at_home_preservation_expires_when_location_missing(self, monkeypatch):
+        """A missing Location snapshot must not preserve at_home forever."""
+        from clock import FakeClock
+        from constants import TESLA_AT_HOME_TTL_SECS
+        from load_controllers import RealTeslaController
+
+        monkeypatch.setenv("TESLA_HOME_LAT", "37.0")
+        monkeypatch.setenv("TESLA_HOME_LON", "-122.0")
+        now = self.FIXED_NOW
+        clock = FakeClock(now)
+        mgr = LoadManager(LoadManagerConfig(
+            dry_run=True, config_interval_secs=30, clock=clock,
+        ))
+        config = TeslaConfig(
+            client_id="test",
+            client_secret="test",
+            redirect_uri="http://localhost/callback",
+            vehicle_id="v1",
+            home_lat=37.0,
+            home_lon=-122.0,
+        )
+        mgr.tesla_config = config
+        mgr.tesla_ctrl = RealTeslaController(config)
+
+        home_snapshot = {
+            "DetailedChargeState": "DetailedChargeStateCharging",
+            "ChargeAmps": 12,
+            "Location": {"latitude": 37.0, "longitude": -122.0},
+        }
+        with patch("load_manager.has_telemetry", return_value=True), patch(
+            "load_manager.get_telemetry_snapshot", return_value=home_snapshot,
+        ):
+            first, _, _ = asyncio.run(mgr._fetch_tesla_state_async())
+        assert first is not None
+        assert first.at_home is True
+
+        clock.advance(TESLA_AT_HOME_TTL_SECS + 1)
+        no_location = {
+            "DetailedChargeState": "DetailedChargeStateCharging",
+            "ChargeAmps": 12,
+        }
+        with patch("load_manager.has_telemetry", return_value=True), patch(
+            "load_manager.get_telemetry_snapshot", return_value=no_location,
+        ), patch.object(
+            mgr.tesla_ctrl, "init_tesla_state", return_value=None,
+        ) as mock_init:
+            second, _, _ = asyncio.run(mgr._fetch_tesla_state_async())
+
+        assert mock_init.called
+        assert second is not None
+        assert second.at_home is False
