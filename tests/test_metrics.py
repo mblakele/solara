@@ -21,6 +21,7 @@ from util import compute_nbc_quarters
 from mockdata import MetricsMock
 from test_app import mock_config
 from clock import FakeClock
+from config import Config
 
 class TestTOUReporterAggregate(unittest.TestCase):
     """Test that TOUReporter.aggregate_tou correctly uses EnergyDataAggregator."""
@@ -2789,3 +2790,29 @@ class TestNbcLogging:
         nbc_logs = [message for message in messages if "nbc_set" in message]
         assert len(nbc_logs) == 1, messages
         assert "500" in nbc_logs[0]  # injected period value visible in log
+
+
+class TestDebugUiWiring(unittest.TestCase):
+    """HourlyProjection serves metrics['debug'] from DEBUG_UI, not DEBUG."""
+
+    def _projection(self, **overrides: str) -> HourlyProjection:
+        """Build a projection whose config carries the given DEBUG values."""
+        return HourlyProjection(
+            instant=datetime(2025, 6, 15, 14, 30, 0, tzinfo=timezone.utc),
+            config=Config(overrides=overrides),
+        )
+
+    def test_ui_enabled_with_backend_debug_off(self):
+        """DEBUG_UI=True alone turns the dashboard sections on."""
+        hp = self._projection(DEBUG="False", DEBUG_UI="True")
+        self.assertTrue(hp.metrics["debug"])
+
+    def test_ui_follows_debug_when_unset(self):
+        """Unset DEBUG_UI keeps the pre-split behaviour."""
+        hp = self._projection(DEBUG="True")
+        self.assertTrue(hp.metrics["debug"])
+
+    def test_ui_disabled_with_backend_debug_on(self):
+        """DEBUG_UI=False alone turns the dashboard sections off."""
+        hp = self._projection(DEBUG="True", DEBUG_UI="False")
+        self.assertFalse(hp.metrics["debug"])

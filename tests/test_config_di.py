@@ -113,6 +113,42 @@ class TestConfigOverrides:
         assert cfg.debug is True
 
 
+class TestDebugUiConfig:
+    """DEBUG_UI gates the dashboard sections and falls back to DEBUG."""
+
+    def test_debug_ui_falls_back_to_debug_true(self):
+        """Unset DEBUG_UI follows DEBUG=True so existing .env files work."""
+        cfg = Config(overrides={"DEBUG": "True"})
+        assert cfg.debug_ui is True
+
+    def test_debug_ui_defaults_false_without_debug(self):
+        """Unset DEBUG_UI follows DEBUG=False."""
+        cfg = Config(overrides={"DEBUG": "False"})
+        assert cfg.debug_ui is False
+
+    def test_debug_ui_enabled_without_backend_debug(self):
+        """DEBUG_UI=True shows the sections while backend logging stays quiet."""
+        cfg = Config(overrides={"DEBUG": "False", "DEBUG_UI": "True"})
+        assert cfg.debug_ui is True
+        assert cfg.debug is False
+
+    def test_debug_ui_disabled_with_backend_debug(self):
+        """DEBUG_UI=False hides the sections while backend logging stays loud."""
+        cfg = Config(overrides={"DEBUG": "True", "DEBUG_UI": "False"})
+        assert cfg.debug_ui is False
+        assert cfg.debug is True
+
+    def test_debug_ui_empty_falls_back_to_debug(self):
+        """An empty DEBUG_UI value is treated as unset."""
+        cfg = Config(overrides={"DEBUG": "True", "DEBUG_UI": ""})
+        assert cfg.debug_ui is True
+
+    def test_debug_ui_blank_falls_back_to_debug(self):
+        """A whitespace-only DEBUG_UI value is treated as unset."""
+        cfg = Config(overrides={"DEBUG": "True", "DEBUG_UI": "  "})
+        assert cfg.debug_ui is True
+
+
 class TestLoadManagerDI:
     """LoadManager accepts injected Config via LoadManagerConfig."""
 

@@ -53,6 +53,19 @@ def is_debug(config: Config | None = None) -> bool:
     return resolved.debug
 
 
+def is_debug_ui(config: Config | None = None) -> bool:
+    """Return whether the dashboard debug sections render.
+
+    Reads ``DEBUG_UI``, which falls back to ``DEBUG`` when unset.
+
+    Args:
+        config: Optional Config instance. Falls back to module-level
+            singleton when None.
+    """
+    resolved = config if config is not None else _config
+    return resolved.debug_ui
+
+
 def custom_json_default(o: object) -> object:
     """Convert datetime, time and timedelta objects to ISO format strings."""
     if isinstance(o, datetime):

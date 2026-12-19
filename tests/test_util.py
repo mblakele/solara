@@ -12,11 +12,13 @@ from pathlib import Path
 
 import pytest
 
+from config import Config
 from util import (
     _haversine_distance,
     classify_trailing_chunk,
     complete_quarter,
     compute_nbc_quarter,
+    is_debug_ui,
     is_stale_trailing_qh,
     qh_starts_for_window,
     TrailingChunkKind,
@@ -722,3 +724,27 @@ class TestQhStartsForWindow:
         remainder = sample_count % 900
         first_sample = sample_count - (remainder or 900)
         assert starts["QH1"] == self.DATA_START + timedelta(seconds=first_sample)
+
+
+class TestIsDebugUi:
+    """is_debug_ui reads DEBUG_UI from an injected Config."""
+
+    def test_ui_enabled_without_backend_debug(self) -> None:
+        """DEBUG_UI=True gates the UI even when DEBUG is off."""
+        cfg = Config(overrides={"DEBUG": "False", "DEBUG_UI": "True"})
+        assert is_debug_ui(cfg) is True
+
+    def test_ui_follows_debug_when_unset(self) -> None:
+        """Unset DEBUG_UI falls back to DEBUG."""
+        cfg = Config(overrides={"DEBUG": "True"})
+        assert is_debug_ui(cfg) is True
+
+    def test_ui_off_without_debug(self) -> None:
+        """Neither key set means no UI debug sections."""
+        cfg = Config(overrides={"DEBUG": "False"})
+        assert is_debug_ui(cfg) is False
+
+    def test_ui_off_overrides_debug(self) -> None:
+        """DEBUG_UI=False hides the sections while DEBUG stays on."""
+        cfg = Config(overrides={"DEBUG": "True", "DEBUG_UI": "False"})
+        assert is_debug_ui(cfg) is False

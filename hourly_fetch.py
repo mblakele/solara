@@ -25,7 +25,7 @@ from prediction import (
     PredictionMixin,
     _PopulationResult,
 )
-from util import ceil_to_qh, floor_to_qh, is_debug
+from util import ceil_to_qh, floor_to_qh, is_debug_ui
 from vue_session import MetricsBase, RetryableMetricsException
 
 
@@ -232,7 +232,7 @@ class HourlyProjection(PredictionMixin, MetricsBase):
     ) -> None:
         self.metrics: dict[str, Any] = {
             "api_response": {},
-            "debug": is_debug(config),
+            "debug": is_debug_ui(config),
             "devices": [],
         }
 

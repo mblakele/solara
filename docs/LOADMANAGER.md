@@ -52,7 +52,8 @@ If actions were taken after the last data point, the system enters a
 | `LOAD_NBC_DEVICE` | *(unset)* | Device name used for NBC predictions |
 | `LOAD_MANAGER_RAMP_AWARE` | `False` | Ramp-aware Tesla stop hastener (see below) |
 | `LOAD_MANAGER_DEFER_LOOKAHEAD_QUANTA` | `1` | Observation windows the stop deferral must clear |
-| `DEBUG` | `False` | Debug logging and the diagnostics section on the index page |
+| `DEBUG` | `False` | Backend debug logging (root log level); read at boot |
+| `DEBUG_UI` | *(follows `DEBUG`)* | Dashboard debug sections on the index page |
 | `TIMEZONE` | `America/Los_Angeles` | Device timezone for display and time ranges |
 
 ### Reload behaviour

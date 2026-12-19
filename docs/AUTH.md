@@ -176,7 +176,7 @@ deployment has a non-empty allowlist.
 
 ## Diagnosing a denial
 
-With `DEBUG` enabled, `oidc_auth` logs these lines:
+With the backend `DEBUG` log level enabled, `oidc_auth` logs these lines:
 
 - `OIDC config: issuer=... allowlist=[...]` — at startup, the parsed
   pairs (not the raw env value), so a typo is visible.
@@ -186,7 +186,8 @@ With `DEBUG` enabled, `oidc_auth` logs these lines:
   denied request from an authenticated session.
 
 Anonymous denials log nothing, so unknown clients cannot add debug
-noise. The lines are off unless `DEBUG` is on.
+noise. The lines are off unless `DEBUG` is on. `DEBUG_UI` does not affect
+them: it gates only the dashboard sections.
 
 The match is exact. The `iss` claim from Google is
 `https://accounts.google.com` with no trailing slash, even when

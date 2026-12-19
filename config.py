@@ -54,7 +54,7 @@ _APP_ENV_KEY_PREFIXES = (
     "OIDC_", "FLASK_", "SESSION_COOKIE_", "PROXY_",
 )
 _APP_ENV_KEY_NAMES = frozenset({
-    "DEBUG", "MOCK", "MOCK_ERROR", "PUBLIC_URL", "TIMEZONE",
+    "DEBUG", "DEBUG_UI", "MOCK", "MOCK_ERROR", "PUBLIC_URL", "TIMEZONE",
 })
 
 
@@ -334,8 +334,22 @@ class Config:
 
     @property
     def debug(self) -> bool:
-        """Return True when DEBUG mode is enabled."""
+        """Return True when debug logging is enabled."""
         return self._get_bool("DEBUG")
+
+    @property
+    def debug_ui(self) -> bool:
+        """Return True when the dashboard debug sections render.
+
+        ``DEBUG_UI`` gates the ``<details>`` diagnostics on the index page.
+        When it is unset, empty, or whitespace-only, the value falls back to
+        :attr:`debug`, so an existing ``DEBUG=True`` keeps showing the
+        sections.
+        """
+        raw = self._get("DEBUG_UI")
+        if raw is None or not raw.strip():
+            return self.debug
+        return _strtobool(raw)
 
     @property
     def log_file(self) -> str | None:

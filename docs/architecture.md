@@ -275,8 +275,11 @@ says what a running process does when the value changes.
 | Class | Effect of a change | Keys |
 |---|---|---|
 | Live | Applies on the next load-management cycle | `LOAD_MANAGE_ENABLED` (disable only), `LOAD_MANAGE_DRY_RUN`, `LOAD_TARGET_WH` |
-| Read per use | No cache to refresh | `TIMEZONE`, `TESLA_NOMINAL_VOLTAGE`, `DEBUG` |
+| Read per use | No cache to refresh | `TIMEZONE`, `TESLA_NOMINAL_VOLTAGE`, `DEBUG_UI` |
 | Restart required | Frozen at construction or boot; the watcher logs `requires_restart` | `LOAD_NBC_DEVICE`, `LOAD_MANAGE_LUMPY_FIRST`, `LOAD_MANAGER_RAMP_AWARE`, `LOAD_MANAGER_DEFER_LOOKAHEAD_QUANTA`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `LOG_FILE`, `LOG_MAX_BYTES`, `LOG_BACKUP_COUNT`, plus the credentials and controller keys in `config.RESTART_REQUIRED_KEYS` |
+
+`DEBUG` sets the root log level at boot, so a change applies only after a
+restart. It is not in `RESTART_REQUIRED_KEYS`, so the watcher does not log it.
 
 `LoadManager._check_config_changes()` runs at the top of every cycle and ends
 with `_refresh_live_env_settings()`, which re-resolves `enabled` and `dry_run`.
@@ -691,9 +694,10 @@ this axiom before adding defensive checks.
   (continuous driver) or keep the meta refresh / JS reload timer (one-shot
   snapshot)
 - The legacy "Load Management" section (`_load_management.html`,
-  `#load-management-section`) is kept but only **displayed when debug mode is
-  enabled** (`metrics.debug` in the full page; `metrics_data["debug"]` gates
-  the `/?partial=load` fragment). Load management itself keeps running and the
+  `#load-management-section`) is kept but only **displayed when UI debug is
+  enabled**: `DEBUG_UI`, which follows `DEBUG` when unset; served as
+  `metrics.debug` in the full page, and `metrics_data["debug"]` gates the
+  `/?partial=load` fragment. Load management itself keeps running and the
   freshness strip still drives live SSE updates regardless — the section is a
   diagnostics view, not the live driver
 

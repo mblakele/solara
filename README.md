@@ -209,6 +209,10 @@ Sample output:
 As you can see, the JSON data includes information that isn't
 available in the HTML view.
 
+The `debug` field reflects `DEBUG_UI`, which gates the dashboard debug
+sections. When `DEBUG_UI` is unset, it follows the backend `DEBUG` log-level
+flag.
+
 ## Load Management
 
 Solara can automatically control smart plugs and Tesla vehicle charging to

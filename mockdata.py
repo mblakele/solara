@@ -80,6 +80,8 @@ class MetricsMock:
                 "get_chart_usage/1,2,3": timedelta(microseconds=750072),
                 "total": timedelta(microseconds=750072),
             },
+            # Mock dashboards always show the debug sections, independent of
+            # DEBUG_UI, so fixture-driven tests can render them.
             "debug": True,
             "devices": [
                 self._build_device(
